@@ -1,0 +1,20 @@
+appId: io.github.rdanylchuk.terminus
+productName: Terminus
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - resources/**
+asarUnpack:
+  - resources/**
+win:
+  target: nsis
+  icon: resources/icons/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+publish:
+  provider: github
+  owner: rdanylchuk
+  repo: terminus
+minimumSystemVersion: 10.0.17763

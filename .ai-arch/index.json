@@ -1,0 +1,872 @@
+{
+    "project":  "Terminus — Multi-Session CLI Manager",
+    "created":  "2026-04-18",
+    "last_updated":  "2026-04-27",
+    "nodes":  [
+        {
+            "slug":  "pty-session-manager",
+            "name":  "PTY Session Manager",
+            "priority":  "core",
+            "maturity":  "decided",
+            "file":  "ideas/pty-session-manager.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” 14-part bundle locked as one (largest bundle lock so far): 8 core leans + 6 cross-node commitments absorbed from later explores. Core 8: (1) same-ID restart with durable restartCount + lastRestartAt (scrollback resets; identity row persists across restart cycles); (2) tree-kill npm for MVP process-tree kill (Windows Job Objects named upgrade path, trigger-gated on zombie/file-lock/MCP-subprocess observed failure вЂ” same native-module cost discipline as persistence-layer's JSON-over-SQLite); (3) explicit ephemeral 'stopping' status + single in-flight promise chain (kill в†’ exit event в†’ respawn) + 3s timeout force-kill + UI greyed+spinner+disabled-buttons + IPC rejects PTY_STOPPING (stopping never persisted); (4) durable restoreError: 'folder-missing' | null + background post-UI-render launch scan + greyed tile/row with right-click Rebind/Remove (auto-archive + lazy-discovery + blocking scan all rejected on record; transient unmount self-heals); (5) Win10 1809+ build 10.0.17763 ConPTY-only вЂ” winpty fallback EXPLICITLY disabled in node-pty config as conscious decision not default omission; (6) hybrid model list вЂ” settings.json.models[] defaults + 'OtherвЂ¦' free-text in dialog; spawn(model: string | null) no validation, CLI owns model-validation (null = no --model flag); (7) full process.env passthrough with central redactEnv() utility in shared/ called explicitly at every serialize boundary (logger, crash handler, future support bundles) вЂ” allowlist rejected (maintenance burden > leak risk for single-user local tool); redact list ANTHROPIC_* / *_API_KEY / *_TOKEN / *_SECRET / AWS_* / GITHUB_TOKEN; env never persisted; (8) interruptSession(sessionId) IPC command via pty.write('\\x03') вЂ” NOT process.kill(pid, 'SIGINT'); MANDATED inline code comment warning against future 'correction' to POSIX form. Cross-node 6: (9) Ctrl+Shift+K + Ctrl+Shift+W single-handler aliases (MUST NOT split; UI disabled-state during stopping is the feedback) + Ctrl+W unmodified three-strike warn-then-silent swallow; (10) spawn(command: string, вЂ¦) argv-split via naive split(/\\s+/) with NO shell interpretation; shell-operator + folder-exists validation lives at dialog, manager trusts validated input; string-argv as named upgrade for quoted-args; (11) three PTY_* error codes owned вЂ” PTY_NOT_FOUND (toast+refresh), PTY_STOPPING (silent-discard), PTY_SPAWN_FAILED (dialog-field-error or inline-terminal); ipc-architecture's matrix is authoritative; (12) killAllSessions(timeoutMs?: number): Promise<void> LOCKED as day-one signature not retrofit вЂ” MUST RESOLVE NOT REJECT on timeout (rejection would stall orderly shutdown; remaining PTYs OS-swept on parent death); fire-and-forget void rejected; (13) resizePane() single-caller invariant for pty.resize() вЂ” ESLint no-restricted-syntax or grep-based single-call-site test enforced; violation symptom = PTY column drift / TUI corruption; (14) three-value exitReason: 'natural-0' | 'user-kill' | 'crash-nonzero' (ephemeral, never persisted) derived from node-pty exit event + app-initiated-kill tagging; drives overview-bar dwell policy (5min / 2min / indefinite+red); same event is status-detection's hard-freeze trigger. Three alternatives rejected on record: new-ID restart (revisit if sidebar evolves to per-restart detail), Windows Job Objects day-one (revisit on concrete zombie/file-lock/MCP-subprocess failure вЂ” trigger sharpened to 3-way OR), env allowlist (redactEnv at boundaries is correct control point). Native-module cost discipline (tree-kill over Job Objects) mirrors persistence-layer's JSON-over-SQLite on the same economic rule вЂ” accumulating project pattern. Unblocks status-detection (byte firehose + exit event source), terminal-rendering (Ctrl+C passthrough + interruptSession complementary paths; restartCount sources divider-marker), new-session-dialog (spawn signature + no-validation contract), session-overview-bar (exitReason dwell policy + stopping/restoreError tile render), session-history-sidebar (same-ID identity + click-to-restart via existing restartSession IPC). Consumes decided upstreams: ipc-architecture (interruptSession + PTY_* codes + killAllSessions MUST-RESOLVE), persistence-layer (restartCount/lastRestartAt/restoreError durable fields + models[] settings field), electron-shell-packaging (minimumSystemVersion + tray-quit hooks)."
+        },
+        {
+            "slug":  "status-detection",
+            "name":  "Status Detection",
+            "priority":  "core",
+            "maturity":  "decided",
+            "file":  "ideas/status-detection.md",
+            "summary":  "DECIDED 2026-04-22 вЂ” 6-lean bundle: (1) dedicated ansi-parser (~15KB, 4 signals per session: alt-buffer, cursor, bottom-line, spinner subtractor вЂ” separate parser instance per sessionId, cleaned up on destroy; shared state = cross-session contamination); (2) idle-timeout = correctness path (detection.idleTimeoutMs default 9000, clamped [3000,60000] at Store facade read time вЂ” enforcement not guidance; ANSI hint = latency path only, accelerates but never prevents; ANSI-hints-only detector is broken by definition); (3) combined spinner subtractor (allow-list + byte-delta fallback) merged with settings.json.detection.spinnerPatterns; hysteresis implicit; (4) hrtime.bigint() + Electron powerMonitor suspend/resume (suspend not carried over); (5) instance-field class version; winston jsonl classification log (string-enum reason, dev-flag logByteSamples); detectorVersion explicitly excluded from IPC status-change envelope (logs only); (6) exit event hard freeze (post-exit bytes to logger tagged post-exit-bytes); \\r\\nв†’\\n normalised at ingest."
+        },
+        {
+            "slug":  "layout-engine",
+            "name":  "Layout Engine",
+            "priority":  "core",
+            "maturity":  "decided",
+            "file":  "ideas/layout-engine.md",
+            "summary":  "DECIDED 2026-04-22 вЂ” 10-lean bundle: (1) CSS grid + react-resizable-panels (full layout engines overkill for fixed enum topology); (2) visibility:hidden keep-mounted (unmount rejected вЂ” xterm scrollback replay + ANSI state loss + WebGL context drop); (3) count-based overflow to overview-bar (bar=canonical); (4) explicit placement + lossy re-slotting (bar=canonical source of truth, layout=viewport; per-mode placement memory rejected as 4Г— state explosion); (5) durable state { activeMode: '1col'|'2col'|'3col'|'4col', panes: (string|null)[], sizes: number[] } in sessions.json; focusedSessionId explicitly NOT persisted; (6) focus = transient overlay via in-memory focusedSessionId (NOT a durable activeMode; previousMode bookkeeping eliminated); (7) pure swap drag semantics вЂ” barв†”pane and paneв†”pane share one mechanism (evict-shuffle and chain-shuffle rejected as destructive/unpredictable); (8) deterministic left-to-right truncation on mode-downgrade (MRU/activity-rank rejected to preserve status-detection non-dependency invariant); (9) sizes persist within mode + reset on mode change; CSS-only preview during drag; single xterm.resize()+pty.resize()+fit.fit() commit on mouseup; (10) empty panes = dashed-border placeholder drop zone (collapse rejected вЂ” makes activeMode a lie). Open question resolved: sidebarв†’pane drag = option ii, no drag for MVP; named v0.2 candidate (activate on friction report). Architectural invariant promoted to decision record: resizePane() is the ONLY permitted call site for xterm.resize(), pty.resize(), and fit.fit() вЂ” ESLint no-restricted-syntax on all three, applies in test code; violation symptom = PTY column drift + TUI corruption; invariant spans layout-engine + terminal-rendering + pty-session-manager. Non-dependency invariant with status-detection locked: eviction is always positional, never activity-rank."
+        },
+        {
+            "slug":  "session-overview-bar",
+            "name":  "Session Overview Bar",
+            "priority":  "core",
+            "maturity":  "decided",
+            "file":  "ideas/session-overview-bar.md",
+            "summary":  "Tile mechanism (option a) + fixed width + size presets; tiered waiting escalation (subtle в†’ badge в†’ opt-in OS notification) with settings-driven thresholds; fade-to-sidebar dwell keyed on exit reason (natural/user-kill/crash); icon glyphs as co-primary a11y signal; Ctrl+B focus model"
+        },
+        {
+            "slug":  "session-history-sidebar",
+            "name":  "Session History Sidebar",
+            "priority":  "extension",
+            "maturity":  "decided",
+            "file":  "ideas/session-history-sidebar.md",
+            "summary":  "Remove = hard-delete + 5s undo toast + single-slot in-memory stash (no multi-undo; second Remove within window forfeits first); no confirmation for pinned sessions (undo IS the warning, warn-don't-block lineage); NO Archive action (three-state model rejected вЂ” pin=sort-to-top, ignore=drop-in-list); undoStash in-memory only (deliberate no-op on persistence-layer); retention-window eviction also hard-delete (3-snapshot rotation is only disaster-recovery path). Search = case-insensitive substring over name+folderPath (~20 LoC, zero dep, predictable results); visible input at top of sidebar panel (no new hotkey; Ctrl+Shift+F and Ctrl+F namespaces unpolluted); fuse.js (~15KB) named as upgrade path if typo-pain reported. Pin-order = manual drag-to-reorder within pinned region using existing pinOrder: number schema field (persistence-layer pre-sized for this); new pins append (max+1); unpinned strictly lastActivityAt-sorted and not draggable. Click/Enter semantics match overview-bar (one mental model): activeв†’focus pane; stoppedв†’restart in same folder (same-ID); folder-missingв†’read-only inspect with Rebind CTA. Right-click context menu composes Restart/Reveal/Rebind(folder-missing)/Duplicate/Remove. Date grouping = sliding 7-day window (Today/Yesterday/This Week/Earlier), local-time compute from UTC-stored timestamps. Collapse-to-icon-only = button toggle at top of panel (~40px width, status glyph only, hover tooltip, search hidden when collapsed); drag-to-minimum-width named as upgrade path. Sidebar collapsed state EPHEMERAL (defaults to expanded each launch); NO 14th settings.json field вЂ” no-speculative-fields discipline. OPEN cross-node question (deferred to /decide): drag-from-sidebar-row в†’ layout-pane is unspecified; extends layout-engine's drag-semantics surface; lean = defer to (ii) no-sidebar-drag for MVP, click-to-restart covers common case. No new IPC surface claimed вЂ” all operations (restart/delete/pinOrder) reuse existing Store-facade + IPC contract."
+        },
+        {
+            "slug":  "new-session-dialog",
+            "name":  "New Session Dialog",
+            "priority":  "core",
+            "maturity":  "ready",
+            "file":  "ideas/new-session-dialog.md",
+            "summary":  "DECIDED 2026-04-23 вЂ” 14-lean bundle across three clusters. Cluster 1 (dialog shape): modal full-stop (inline rejected вЂ” composes with focus-trap + returnFocusOnDeactivate + modal-open flag; inline dissolves those locks for marginal benefit); four entry points all prefill modal, none bypass (Ctrl+T/+ button empty; Duplicate context menu source + ' (N+1)' auto-advance + source model + isDirty=true; toolbar Recent dropdown last-used params); unified field-level error surface (never toast-only; consistent with warn-don't-block); unified focus lifecycle via focus-trap + returnFocusOnDeactivate on every mount. Cluster 2 (field behaviour): name dirty-flag (auto-fill from basename; sticky once user types; Duplicate mounts isDirty=true); suffix auto-advance on collision (query sessions-in-folder, find max N, use N+1, O(|sessions-in-folder|)); folder validation = fs.existsSync + isDirectory on submit, Windows chdir-permission deferred to PTY spawn (CLI-validates idiom); same-folder = WARN not block (yellow banner + 'Launch anyway' + 'Focus existing' via focusSession IPC); command field VISIBLE in MVP from settings.json.defaultCommand (default 'claude', 12в†’13 fields); shell-operator rejection on & | ; > < ` $( ) with field error 'Shell operators are not supported. For arguments with spaces, update the command after launch.' (message references argv-split limitation); naive split(/\\s+/) argv split, string-argv named upgrade path (trigger: concrete user report). Cluster 3 (recent-paths): derived from sessions.json via store.sessions.getRecentPaths(10) = distinct(folderPath).sort(by MAX(lastRestartAt ?? 0, createdAt) desc).slice(0,10) [sort key patched 2026-04-26 — original lastActivityAt-based key contradicted persistence-layer ephemeral lock; audit-driven patch], zero new persistence fields, auto-syncs with retention window; MRU top-10 (frecency rejected); (О±) in-dialog folder-field dropdown + (ОІ) toolbar dropdown for MVP, (Оі) tray Recent submenu DEFERRED to v0.2. Implementation notes: getRecentPaths called at mount-time only (stale-by-one mid-dialog acceptable); shell-operator field error message deliberately references argv-split limitation. All upstream deps decided/ready; no open questions; advanced directly to ready."
+        },
+        {
+            "slug":  "electron-shell-packaging",
+            "name":  "Electron Shell & Packaging",
+            "priority":  "blocking",
+            "maturity":  "ready",
+            "file":  "ideas/electron-shell-packaging.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” 15-item bundle across 3 surfaces. (A) Core 6 shell-architecture choices: electron-builder + electron-updater (mature native-module ASAR-unpack + first-party updater pairing); unsigned at MVP with pre-public-release revisit rule (quarterly+ cadence and <500 downloads/release viable, EV cert ~$300-500/yr when crossed; OV explicitly not a middle option); GitHub Releases auto-update host (free, public-repo trajectory, R2/S3 swap = single config change); code-portability-only installer (standard %APPDATA% userData, no USB-portable exotic); frameless custom titlebar (product identity; accepts snap/drag/DPI workaround costs); opt-in local log export with no third-party crash reporting (PTY command history/folder names privacy-sensitive, Sentry ruled out, extends winston/rotation from status-detection with Export-debug-log action). (B) 7 mirror-note responsibilities absorbed from downstream explores: BrowserWindow webPreferences = contextIsolation: true + sandbox: true + nodeIntegration: false + contextBridge from day one (closes security-posture coupled decision three-way with ipc-architecture + input-focus-management); mainErrorHandler.ts registered before whenReady, three-mode gated (prod/dev/E2E) with prod 5-step orderly-shutdown (killAllSessions(3000) MUST-RESOLVE-NOT-REJECT в†’ Store.flush в†’ tray destroy в†’ Relaunch/Quit dialog в†’ app.relaunch+exit(1)); STORAGE_CORRUPTED pre-whenReady startup modal (warn-don't-block carve-out #1); tray cleanup unified across normal-quit + crash-shutdown paths; OS Notification emission surface for Tier 3 waiting-escalation (consumer: session-overview-bar; owns permission-flow + session-id click-routing + overview.tier3NotificationsEnabled fire-time honour); minimumSystemVersion: '10.0.17763' (Win10 1809+ ConPTY floor, winpty explicitly disabled as conscious decision); powerMonitor suspend/resume wiring preserved for status-detection timer robustness. (C) 3 day-one requirements: Win11 snap-layout (WS_THICKFRAME/SetWindowLong workaround); per-monitor DPI awareness (manifest + display-metrics-changed handler); Export debug log tray+Settings action. (D) Update channel: single stable for v1; beta = named upgrade path, activation trigger = real external-contributor request for pre-release access (not speculative). Upgrade paths all trigger-gated (signing on cadence Г— downloads math, Sentry on audience-size triage need, tray Recent submenu on repeated tray-discoverability reports, R2/S3 on repo-private-or-free-tier-limits). Coupled decision security-posture CLOSED by sandbox: true lock. Unblocks ipc-architecture (security posture), persistence-layer (userData path + asarUnpack), pty-session-manager (tray-quit hooks + killAllSessions contract + Win10 1809+ floor), input-focus-management (global accelerator mechanism). Release gate owned elsewhere: GitHub Actions CI activation before first public release tag (owner: e2e-testing)."
+        },
+        {
+            "slug":  "build-toolchain",
+            "name":  "Build & Dev Toolchain",
+            "priority":  "blocking",
+            "maturity":  "ready",
+            "file":  "ideas/build-toolchain.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” 8-item bundle: (1) electron-vite meta-framework; (2) TS project references with shared/ folder + @shared/* aliases in both contexts; (3) shared/ = plain folder enforced by ESLint no-restricted-imports (NOT npm workspace package); (4) ESLint @typescript-eslint/recommended-type-checked + import/order + no-restricted-imports + react-hooks (renderer) вЂ” no-floating-promises/no-misused-promises non-negotiable given async surface; strict-type-checked = upgrade path; (5) Vitest jsdom (renderer) + strategy-b real-command spawn (main, cmd /c echo hi) + byte-fixtures-in-code (status detector); strategy-c fake-shell = upgrade path cross-noted in status-detection; (6) E2E scope-broken to e2e-testing node (not folded, not deferred вЂ” native-module ABI / ASAR-unpack / packaged-preload-path risk is real); (7) CI gate = pre-commit only (Husky + lint-staged: tsc --noEmit + ESLint staged + Vitest affected) вЂ” GitHub Actions NOT in scope; (8) pre-public-release GitHub Actions activation = release gate in electron-shell-packaging. Bundled because items 1-3 interlock through electron-vite defaults, 4 enforces 3's boundary, 5's async test surface needs 4's no-floating-promises, 7's pre-commit-only only works because of 6's E2E break, 8's release-gate ownership preserves discipline. Runtime deps added: tree-kill (main, PTY process-tree kill), ansi-parser ~15KB (main, status-detection), focus-trap ~8KB (renderer, modals). Upgrade paths (gated on concrete triggers, not speculative): Windows Job Objects (native; zombie-process incident), string-argv (quoted-arg report), fuse.js (typo-pain report), tinykeys (chord requirement), xterm.js-in-main (sub-state detection v0.3+), react-error-boundary (reset-keys need). Coupled decision toolchain-meta-framework CLOSED by electron-vite choice. Unblocks electron-shell-packaging (out/ layout в†’ electron-builder files config) and e2e-testing (inherits @shared/* + project refs + Vitest exclusion globs) from the build-toolchain side."
+        },
+        {
+            "slug":  "persistence-layer",
+            "name":  "Persistence Layer",
+            "priority":  "blocking",
+            "maturity":  "ready",
+            "file":  "ideas/persistence-layer.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” 11-part bundle locked as one: (1) JSON via write-file-atomic (SQLite rejected вЂ” native-module pipeline cost > query wins at 90d/500-row workload; revisit trigger is explicit: retention relaxation or FTS user request, not speculative); (2) workload bounds = 90d OR 500 sessions rolling, pinned exempt, name/path+date filter search (no FTS); (3) durable-only persistence split (no live status, no output, no lastActivityAt вЂ” restart = all sessions 'stopped' by design); (4) synchronous writes only, no debounce / no before-quit flush / no background sync (rare write cadence = O(user-actions/day) makes this viable); (5) LocalAppData userData override before whenReady (not Roaming вЂ” sessions are machine-local); (6) two files split by writer вЂ” sessions.json (app-managed) + settings.json (human-editable) вЂ” blast radius isolation; (7) Zod discriminated-union-per-version as migration-as-read-pipeline (umzug / plain transformers rejected); (8) single Store facade over in-memory cache, main-process-only writer (renderers via IPC); (9) per-file asymmetric corruption recovery вЂ” sessions: 3-snapshot rotation (.bak.1/.2/.3) в†’ walk в†’ quarantine (sessions.broken.<ISO>.json) в†’ init empty + banner; settings: no rotation, quarantine + init defaults (asymmetry justified by sessions-irreplaceable vs settings-regeneratable; uniform policy rejected on record); (10) v1 schemas frozen вЂ” settings.json 13 fields (overviewГ—4, models, detectionГ—3, renderingГ—4, defaultCommand) + sessions.json session record + restartCount/lastRestartAt/restoreError + layout block {activeMode, panes, sizes}; explicit non-additions documented (no 'stopping' status persistence, no exitReason, no env, no recentPaths field, no undoStash, no sidebar.collapsed, no ctrlWToastCount, no copyOnSelect); (11) exactly two warn-don't-block carve-outs вЂ” STORAGE_CORRUPTED (startup modal, electron-shell-packaging owns UI) + STORAGE_WRITE_FAILED (persistent in-app banner until next successful write); IpcError.cause carries OS detail (EACCES / ENOSPC / EBUSY). Central architectural call: JSON over SQLite treated as workload-driven, not capability-driven вЂ” 10k+ session drift would be a new decision, not a pre-pay trigger. Unblocks pty-session-manager (session metadata schema), layout-engine ({activeMode, panes, sizes} persisted shape), session-history-sidebar (pinOrder pre-sized for manual drag-reorder, retention enforcement), new-session-dialog (defaultCommand + derived getRecentPaths). Consumes decided upstreams: electron-shell-packaging (LocalAppData + asarUnpack), ipc-architecture (STORAGE_* carve-outs + IpcError envelope). Shared-concern closures held: build-toolchain better-sqlite3 moot retained with closure note; status-detection explicit non-dependency (status ephemeral, never persisted)."
+        },
+        {
+            "slug":  "terminal-rendering",
+            "name":  "Terminal Rendering",
+            "priority":  "core",
+            "maturity":  "ready",
+            "file":  "ideas/terminal-rendering.md",
+            "summary":  "xterm.js в†” node-pty binding with 8 locked leans: canvas renderer default + `rendering.webglEnabled` opt-in (Windows-first hardware fragility); scrollback-across-restart = dim ANSI divider-marker `--- restarted HH:MM (Г—N) ---` (user-visible projection of same-ID restart invariant, cumulative `restartCount` across app quit); Cascadia Mono stack + ligatures off (box-drawing alignment wins over ligature aesthetics); `rendering.scrollbackLines` 5000 default configurable clamp [1000,100000]; mandatory addon set = `serialize`+`fit`+`unicode11`+`web-links`+`search` all pure JS (search bound to Ctrl+Shift+F); `resizePane()` single-caller invariant extended to include `fit.fit()` (three gated call-sites вЂ” `xterm.resize`, `pty.resize`, `fit.fit`; `fit.proposeDimensions` read-only); DPI change = renderer-side `matchMedia` + 100ms trailing debounce в†’ `resizePane()`, WebGL path adds GL-context validity check; Ctrl+C PTY-passthrough (never app-level, complementary to `interruptSession`), Ctrl+V via `before-input-event` в†’ `terminal.paste()`, OSC 52 deliberately disabled (no speculative opt-in), OSC 8 enabled display-only. Adds 4 `settings.json` v1 fields (8в†’12 total)."
+        },
+        {
+            "slug":  "ipc-architecture",
+            "name":  "IPC Architecture",
+            "priority":  "blocking",
+            "maturity":  "ready",
+            "file":  "ideas/ipc-architecture.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” bundled lock across 3 interlocking surfaces + 1 named invariant + 2 coupled closures. Surface A (contract architecture, 9 items): per-consumer fan-out backpressure (16ms terminal / 250вЂ“500ms overview / zero status-change вЂ” status dot is core product promise, lying status unacceptable); status detection co-located in main (raw byte firehose never crosses IPC); handwritten TS types in `shared/` via @shared/* alias (NO Zod on IPC boundary вЂ” main+renderer ship together, not external; Zod reserved for persistence startup reads); multiplexed channels with sessionId payload (O(1) listeners); IpcError envelope { code, message, cause?, stackDigest? } вЂ” NEVER raw thrown Error across IPC (loses stack, mangles prototype); single APP_VERSION handshake on connect (no per-message v field); sandbox: true + contextBridge from day one; documented perf envelope (event frequency is the risk not throughput; ~600 render batches + 40 overview updates/sec at 10 sessions fits comfortably); AbortSignal-over-IPC cancellation pattern baked in day-one. Surface B (consumer commands/events absorbed from 5 downstream explores): interruptSession via pty.write('\\x03') NOT POSIX SIGINT (mandatory inline comment вЂ” ConPTY doesn't map POSIX signals on Windows); focusSession request/response with SESSION_NOT_FOUND silent-dismiss; 'focus-context-changed' rendererв†’main event with { context, sessionId? } payload (sessionId ABSENT not null for non-terminal contexts); status-change envelope { sessionId, status, timestamp } вЂ” detectorVersion EXPLICITLY EXCLUDED (debugging concern not consumer concern, lives in winston classification logs only); status enum active|waiting|idle|error|stopping|stopped with stopping ephemeral-only (never persisted); zero new surface from session-history-sidebar (existing IPC sufficient). Surface C (error-handling ownership, audit-driven 2026-04-20 consolidation from 5+ dispersed nodes): warn-don't-block architectural invariant with EXACTLY TWO carve-outs (STORAGE_CORRUPTED startup modal, STORAGE_WRITE_FAILED persistent banner); 9-code v1 catalogue (PTY_NOT_FOUND/PTY_STOPPING/PTY_SPAWN_FAILED/FOLDER_MISSING/SESSION_NOT_FOUND/STORAGE_CORRUPTED/STORAGE_WRITE_FAILED/APP_VERSION_MISMATCH/APP_MALFORMED_PAYLOAD) in shared/ipc-errors.ts string-literal-union; SCREAMING_SNAKE_CASE + domain prefixes (PTY_/SESSION_/FOLDER_/STORAGE_/DIALOG_/APP_); renames = breaking changes; consumption matrix (toast/silent-discard/silent-dismiss/field-error/modal/banner) as canonical reference; folder-picker cancellation = { cancelled: true | false, path? } discriminated response NOT an IpcError (generalises to any future cancellable flow); mainErrorHandler.ts registered before whenReady, three-mode gated (prod=5-step orderly shutdown, dev=log+rethrow, E2E=force log+rethrow no dialog for Playwright); three-layer React error boundaries day-one (app-root full-screen reload, per-pane inline Restart/Remove, per-modal inline close-and-retry); logRendererError IPC command with separate envelope { message, stack?, source, timestamp } вЂ” deliberately NOT IpcError (different direction: rendererв†’main reporting, not mainв†’renderer error response). NAMED INVARIANT PROMOTED from implementation discipline to decision-record clause: killAllSessions(timeoutMs?): Promise<void> MUST RESOLVE (never reject) on timeout вЂ” rejected-promise contract would require .catch() at every shutdown call-site (fragile under stress conditions where shutdown fires); 'best-effort kill, always resolve' is the correct contract for a shutdown primitive; 'fix to reject on timeout' temptation is predictable and consequence (hung shutdown) severe, hence decision-record visibility. Coupled decisions CLOSED: (1) security-posture three-way with electron-shell-packaging + input-focus-management = sandbox: true + contextIsolation + nodeIntegration: false + contextBridge locked consistently; (2) backpressure-strategy three-way with terminal-rendering + session-overview-bar + status-detection = per-consumer fan-out with 16ms/250вЂ“500ms/zero agreed envelope. Unblocks pty-session-manager (interruptSession + PTY_* codes + killAllSessions v1 MUST-RESOLVE), terminal-rendering (16ms coalescer + multiplexed pty-output), status-detection (main-process + zero-coalescing + detectorVersion exclusion), session-overview-bar (250вЂ“500ms coalescer + multiplexed tile-update), persistence-layer (STORAGE_* carve-outs codified), input-focus-management (focus-context-changed locked + warn-don't-block ownership transferred), new-session-dialog (focusSession + SESSION_NOT_FOUND + cancellation-not-error pattern)."
+        },
+        {
+            "slug":  "input-focus-management",
+            "name":  "Input & Focus Management",
+            "priority":  "core",
+            "maturity":  "ready",
+            "file":  "ideas/input-focus-management.md",
+            "summary":  "DECIDED 2026-04-22 вЂ” 11-part bundle across 3 clusters. Cluster 1 (dispatch): three-layer dispatch = before-input-event (main, central hotkeys.ts, context-keyed) + attachCustomKeyEventHandler (per-terminal PTY passthrough) + context menus (discoverability surface); menu-bar accelerators rejected (frameless titlebar = invisible magic; double-fire gotcha architecturally eliminated); hand-rolled hotkeys.ts (~40 LoC, zero dep) with { key, context, action, description } shape вЂ” description day-one for future keybindings overlay; chords NOT in MVP; tinykeys named upgrade path; currentFocusContext via renderer-push 'focus-context-changed' IPC event (zero-coalesce, { context, sessionId? }, sessionId ABSENT not null for non-terminal contexts). Cluster 2 (allow-list): 15 entries locked (10 inherited + 5 new); copy = Ctrl+Shift+C + right-click 'Copy' (copyOnSelect rejected for MVP; no rendering.copyOnSelect field); pane nav = Ctrl+Tab/Ctrl+Shift+Tab transient class (Ctrl+` and Ctrl+Shift+arrows rejected); Ctrl+W = swallow + 3Г— toast + silent (in-memory count, not persisted); Ctrl+Shift+W = alias of Ctrl+Shift+K (MUST NOT split). Cluster 3 (focus/a11y): 2вЂ“3px accent border + xterm cursor (three orthogonal border states compose with greyed-stopping/restoreError-в—‹); terminal panes tabindex=-1 (removed from Tab traversal entirely вЂ” elegant resolution to Tab-vs-PTY gotcha; no dispatcher special-case); focus-trap npm (~8KB) for modals (hand-rolled rejected on a11y-correctness grounds; New Session Dialog primary consumer; Esc returns focus; modal-open flag gates PTY routing); IME compositionstart/end guard (implementation lock, not design choice). Zero new settings.json fields. Implications: ipc-architecture (focus-context-changed payload + sessionId absence invariant), new-session-dialog (focus-trap contract), build-toolchain (focus-trap dep), pty-session-manager (Ctrl+Shift+K/W alias pair locked), layout-engine (accent border + Ctrl+Tab transient class), terminal-rendering (copy mechanism resolved), persistence-layer (deliberate no-op on fields)."
+        },
+        {
+            "slug":  "e2e-testing",
+            "name":  "E2E Testing",
+            "priority":  "blocking",
+            "maturity":  "ready",
+            "file":  "ideas/e2e-testing.md",
+            "summary":  "DECIDED 2026-04-20 вЂ” 14-part bundle locked (7 core leans + 3 scope commitments + 3 trigger-gated future actions + 1 ipc-architecture integration) closing out the blocking-priority tier (5/5 blocking nodes now decided; architectural foundation locked). Core 7: (1) TERMINUS_USERDATA env var + app.setPath('userData', ...) before whenReady + test-results/userdata-<runId>/ per run + cleanup-on-pass-only (failed dirs survive for post-mortem; disk growth delegated to CI artifact retention; fs.rm of shared path + serial-shared-state both rejected on parallel-CI-race grounds); (2) TERMINUS_E2E=1 umbrella isE2E boolean resolved once at startup, GATES OFF 5 subsystems (welcome UI, -webkit-app-region: drag, electron-updater, crash reporter, file logging в†’ stderr) + KEEPS ACTIVE 2 (tray icon for quit-from-tray smoke coverage вЂ” brittleness is a bug to fix not hide; powerMonitor); (3) layered IPC-first teardown with OS-sweep escape hatch вЂ” killAllSessions() IPC в†’ в‰¤15s wait в†’ parent-PID-matched OS sweep + structured warning log 'E2E teardown escaped to OS sweep вЂ” sessionId:X, PID:Y, elapsed:Zms' (escape-hatch never silently passes; log is self-calibrating mechanism вЂ” regular sweeps = real bug to fix); 15s middle-ground rationale covers ConPTY-teardown norm with margin, 5s/30s both rejected; (4) deterministic `dist/*.exe` glob with unversioned artifactName=${productName}.${ext} in electron-builder config; latest.yml read + version interpolation + package.json version lookup all rejected as drift sources; (5) portable-unpacked binary target (dir, not installer) during unsigned window вЂ” SmartScreen on unsigned installer is automated-run blocker Playwright cannot dismiss; SmartScreen-bypass script rejected as fragile; (6) `e2e/` top-level sibling of src/ (matches electron-vite convention), own playwright.config.ts + tsconfig.json with references to ../shared for @shared/* alias, EXCLUDED from main Vitest glob + Husky pre-commit (CI-only gate per build-toolchain pre-commit-only policy); Playwright = dev-only dep; (7) retries:1 globally for 5-test smoke suite (retries:0 rejected on boot-race grounds, retries:2 rejected on flakiness-normalisation grounds); quarantine shape = .fixme() with linked issue for grep-visibility. Scope 3: (8) Playwright Electron mode (@playwright/test + electron fixture) as locked tool; (9) CI activation trigger = before tagging first public GitHub release (same gate electron-shell-packaging's signing-revisit rule references); minimum matrix windows-latest ONLY (macOS/Linux + windows-2019 rejected вЂ” coverage mirrors Windows-only distribution target, does not compensate for missing platform support); this node owns release-gate activation; (10) 6-test smoke scope within 5-minute windows-latest boot budget вЂ” 5 committed (launch, new-session dialog, PTY spawn + render, exit teardown, tray quit + clean process table) + 1 status-wiring against checked-in fake-shell fixture (strategy-c upgrade path from build-toolchain; scripted active в†’ waiting/idle в†’ stopped transition; catches IPC-wiring-breaks-in-packaged-mode bug class; same fixture binary serves both Vitest and Playwright). Integration 1: (11) mainErrorHandler isE2E branch вЂ” in E2E mode uncaughtException/unhandledRejection FORCE LOG + RETHROW (not orderly-shutdown dialog which Playwright cannot dismiss); handler stays registered (still want to log) but behaviour differs; killAllSessions() e2e teardown continues passing NO argument (different caller than mainErrorHandler's 3000). Future actions 3 (trigger-gated not speculative): (12) signing swap вЂ” trigger = electron-shell-packaging activates code signing, action = swap portable-unpacked в†’ signed installer + verify SmartScreen no longer blocks electron.launch(); (13) flake monitoring вЂ” trigger = smoke grows to 15+ tests OR per-PR execution, action = retry-rate observability + quarantine-if->5%-over-rolling-week rule; (14) release-tag gate form вЂ” trigger = first-public-release tag time, action = decide branch-protection rule vs. convention based on contributor model at that moment (single-dev: convention defensible; multi-contributor: branch protection correct). Central architectural call: 'packaged output, not dev mode' вЂ” every other lean exists to make running against the packaged binary practical. Unblocks: /architector:finalize path (last blocking-tier node locked). Consumes decided upstreams: electron-shell-packaging (portable-unpacked + artifactName + whenReady hook order), build-toolchain (Vitest + Husky exclusions + @shared/* + strategy-c fake-shell), ipc-architecture (killAllSessions + isE2E gate-point), pty-session-manager (killAllSessions MUST-RESOLVE contract), persistence-layer (userData override + Zod startup validation against fresh tempdir). Three-tier testing discipline locked project-wide: Vitest pure/integration (build-toolchain) + classification log jsonl (status-detection) + Playwright packaged-binary smoke (this node)."
+        },
+        {
+            "slug":  "shell-integration",
+            "name":  "Shell Integration",
+            "priority":  "core",
+            "maturity":  "decided",
+            "file":  "ideas/shell-integration.md",
+            "summary":  "DECIDED 2026-04-27 — 5-decision bundle locked (D1–D5). (D1) Stage placement = core, own stage post-Status Detection (Stage 05/04.5); no Stage 04 re-litigation. (D2) Injection strategy = (c) per-spawn env-injection (primary) + (a) opt-in instructions fallback in New Session Dialog when shell can't be hooked via env; (b) consent-driven rc-file modification deferred as named upgrade path on concrete user-friction reports; (d) startup-args deferred. (D3) Protocol scope = OSC 133 + OSC 7 (CWD); OSC 633 deferred until session-history-sidebar concretely requests per-command cmdline capture; OSC 1337 not adopted. Single OSC parser handles 133 + 7 (and future 633). (D4) Settings discipline = ZERO new settings.json fields at MVP; both originally proposed fields (shellIntegration.enabled, shellIntegration.autoInjectMode) dropped under no-speculative-settings discipline. settings.json v1 stays at 13 fields. Debug toggle = --debug-no-osc133 CLI flag, not persistent preference. (D5) Cold-start default state = active — deliberate product decision protecting the waiting indicator's signal value (pulsing-border + Tier-1/2/3 escalation is highest-signal UI affordance; waiting flicker on every spawn would teach users to ignore it). Mirror-noted to status-detection 2026-04-27 (lines 134–135) since cold-start applies to all sessions regardless of OSC 133. Cross-node propagation already applied during /explore; no new contract changes required on any of the 7 connected nodes (status-detection, pty-session-manager, persistence-layer, new-session-dialog, electron-shell-packaging, terminal-rendering, session-history-sidebar). Named upgrade paths: (b) rcfile injection on concrete friction; OSC 633 on cmdline-capture demand; both dropped settings fields on concrete need; detection.shellIntegrationActive IPC exposure on debug-overlay surface."
+        }
+    ],
+    "connections":  [
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "ipc-architecture",
+            "type":  "dependency",
+            "note":  "security posture (contextIsolation, sandbox, preload) constrains IPC contract"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "persistence-layer",
+            "type":  "dependency",
+            "note":  "userData path, ASAR-unpack config, and electron-rebuild pipeline originate here"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "pty-session-manager",
+            "type":  "dependency",
+            "note":  "tray/quit lifecycle hooks (before-quit, window-all-closed) shape PTY teardown order"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "input-focus-management",
+            "type":  "dependency",
+            "note":  "global accelerator APIs exposed by the shell"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "pty-session-manager",
+            "type":  "dependency",
+            "note":  "every PTY command and event crosses IPC"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "terminal-rendering",
+            "type":  "dependency",
+            "note":  "output stream is the heaviest IPC payload"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "status-detection",
+            "type":  "dependency",
+            "note":  "status-change events are emitted across IPC (raw byte firehose does NOT cross IPC вЂ” detection co-located with PTY in main as of 2026-04-19 explore)"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "session-overview-bar",
+            "type":  "dependency",
+            "note":  "tile-update stream crosses IPC"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "persistence-layer",
+            "type":  "dependency",
+            "note":  "repository calls cross mainв†”renderer"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "pty-session-manager",
+            "type":  "dependency",
+            "note":  "session metadata storage"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "layout-engine",
+            "type":  "dependency",
+            "note":  "layout state persisted across launches"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "session-history-sidebar",
+            "type":  "dependency",
+            "note":  "sidebar contents ARE the persisted history. Strengthened 2026-04-19 via session-history-sidebar explore: pinOrder: number field already in v1 schema is used as designed by manual drag-to-reorder within pinned region (new pins = max+1). Undo for user-Remove is IN-MEMORY ONLY (undoStash single-slot buffer; not persisted вЂ” 5s window, app-quit during window = deletion permanent; matches 3-snapshot rotation as only disaster recovery). Retention-window eviction (90d/500) is hard-delete (no tombstone field, no auto-eviction undo). settings.json v1 total stays at 13 вЂ” no sidebar.collapsed field (ephemeral state, no-speculative-fields discipline)"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "new-session-dialog",
+            "type":  "dependency",
+            "note":  "recent-paths list and model-list config. Strengthened 2026-04-19 via new-session-dialog explore: new 13th settings.json v1 field defaultCommand: string (default 'claude'); pre-fills dialog's Command field; passed to spawn() after argv split. Also deliberate no-op: recentPaths is DERIVED from sessions.json (distinct folderPath sorted by MAX(lastRestartAt ?? 0, createdAt) desc — sort key patched 2026-04-26), NOT stored as a field вЂ” store.sessions.getRecentPaths(limit) computes on demand. Settings total 12 в†’ 13. Auto-syncs with 90d/500-row retention (pinned-exempt) вЂ” no separate eviction logic"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "status-detection",
+            "type":  "dependency",
+            "note":  "output stream and exit events are the raw detection input (both co-located in main process)"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "terminal-rendering",
+            "type":  "dependency",
+            "note":  "renders the live PTY byte stream"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "new-session-dialog",
+            "type":  "dependency",
+            "note":  "dialog hands off collected params to spawn PTY. Strengthened 2026-04-19 via new-session-dialog explore: spawn() contract = spawn(command: string, model: string | null, folderPath: string) where command is a single space-separated argv string (internal handling: command.trim().split(/\\s+/) в†’ [cmd, ...args] в†’ node-pty.spawn(cmd, args, { cwd })). NO shell interpretation вЂ” shell-operator rejection lives at the dialog (field-level error on blur + launch). Folder-exists validation also at dialog (fs.existsSync + isDirectory); manager trusts validated input (matches model-validation-is-CLI-job idiom). Known limitation: naive split does not preserve quoted-arg spaces; string-argv named as upgrade path"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "session-overview-bar",
+            "type":  "dependency",
+            "note":  "tiles represent live sessions; create/kill drives tile add/remove"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "session-overview-bar",
+            "type":  "shared-concern",
+            "note":  "exit-reason tracking вЂ” added 2026-04-19 round 2: pty-session-manager must emit natural-0 / user-kill / crash-nonzero on exit event; overview-bar consumes it to drive stopped-session dwell (5min / 2min / indefinite+red). Semantics must match across both nodes. Reason is ephemeral (in-memory only, not persisted per durable-only split)"
+        },
+        {
+            "from":  "session-overview-bar",
+            "to":  "electron-shell-packaging",
+            "type":  "dependency",
+            "note":  "Tier 3 waiting escalation (5min+) uses Electron's Notification API вЂ” permission-flow, click-routing-to-specific-session-tile, and opt-in respect live in the shell node. Gated by settings.json overview.tier3NotificationsEnabled (default false). Added 2026-04-19 round 2"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "session-overview-bar",
+            "type":  "shared-concern",
+            "note":  "four new settings.json v1 fields вЂ” overview.tileSize (default 'comfortable'), overview.waitingTier2ThresholdMs (60000), overview.waitingTier3ThresholdMs (300000), overview.tier3NotificationsEnabled (false, opt-in). Zod schema for settings v1 must include these from day one; no migration needed. Added 2026-04-19 round 2"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "session-history-sidebar",
+            "type":  "dependency",
+            "note":  "restart semantics (same-ID vs new-ID) decided here"
+        },
+        {
+            "from":  "terminal-rendering",
+            "to":  "layout-engine",
+            "type":  "dependency",
+            "note":  "hidden-pane mount strategy originates here"
+        },
+        {
+            "from":  "terminal-rendering",
+            "to":  "session-overview-bar",
+            "type":  "dependency",
+            "note":  "thumbnail source lives in rendering"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "input-focus-management",
+            "type":  "dependency",
+            "note":  "focus routing builds on pane topology"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "session-overview-bar",
+            "type":  "dependency",
+            "note":  "overflow-spillover reconciles layout state with bar contents"
+        },
+        {
+            "from":  "status-detection",
+            "to":  "session-overview-bar",
+            "type":  "dependency",
+            "note":  "status colour and attention-pulse driven by detection output"
+        },
+        {
+            "from":  "status-detection",
+            "to":  "session-history-sidebar",
+            "type":  "dependency",
+            "note":  "status icons in history rows"
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "new-session-dialog",
+            "type":  "dependency",
+            "note":  "Ctrl+T trigger, focus trap, Tab order. Strengthened 2026-04-19 via input-focus-management explore: focus-trap npm library activates on modal mount with returnFocusOnDeactivate (Esc returns focus to element held before open); 'modal open' context flag propagates to every terminal's attachCustomKeyEventHandler to suppress PTY routing while modal active; Tab order through dialog fields covered by focus-trap's standard cycle"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "input-focus-management",
+            "type":  "shared-concern",
+            "note":  "global vs window accelerator decision spans both nodes"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "persistence-layer",
+            "type":  "shared-concern",
+            "note":  "storage location and native-module packaging"
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "xterm.js attachCustomKeyEventHandler is the shared integration point; strengthened 2026-04-19 via terminal-rendering explore with two invariants: (a) Ctrl+C is NEVER a global accelerator (xterm passes natively to PTY when terminal focused; interruptSession IPC handles unfocused case via pty.write('\\x03')), (b) Ctrl+V routing via webContents.on('before-input-event') forwards to terminal.paste() when focused pane is a terminal. Parked question RESOLVED 2026-04-19 via input-focus-management explore: copy-from-selection = Ctrl+Shift+C (handler reads terminal.getSelection() в†’ clipboard) + right-click 'Copy' context menu; copyOnSelect REJECTED for MVP вЂ” no rendering.copyOnSelect settings field added. Also: 'modal open' context flag signalled from input-focus-management's focus-trap suppresses PTY key routing while modal (New Session Dialog) active"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "hidden-pane mount strategy is a joint decision"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "session-history-sidebar",
+            "type":  "shared-concern",
+            "note":  "restart-identity rule must be the same answer in both nodes"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "status-detection",
+            "type":  "shared-concern",
+            "note":  "main-process co-locals вЂ” any refactor splitting them across process boundary needs to re-justify the IPC cost of carrying the raw byte firehose"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "session-overview-bar",
+            "type":  "shared-concern",
+            "note":  "both render 'a session with status' вЂ” shared component opportunity. Strengthened 2026-04-19 via session-history-sidebar explore: click-on-session semantics are IDENTICAL across both surfaces (one mental model): active в†’ focus pane; stopped в†’ restart in same folder (same-ID); folder-missing в†’ read-only inspect with Rebind primary CTA. Right-click context menu shares the <SessionContextMenu> primitive across three surfaces now (tile, row, pane right-click) вЂ” tile/row expose Restart/Reveal/Rebind(folder-missing)/Duplicate/Remove; pane exposes Copy/Interrupt. <SessionRow>/<SessionTile> shared-component opportunity preserved (status rendering, glyph set в–¶вЏёв—‹вљ , hover tooltip, colour tokens all identical)"
+        },
+        {
+            "from":  "session-overview-bar",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "thumbnail model вЂ” RESOLVED NOT-JOINT-FOR-MVP 2026-04-19: overview-bar chose option (a) tile mechanism (plain DOM widget, no xterm.js involvement); terminal-rendering has no thumbnail responsibility in MVP. Retained with closure note to prevent reopen without context; reopens if upgrade to (b)/(c) is ever pursued."
+        },
+        {
+            "from":  "status-detection",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "ANSI parsing is a joint library-level concern; live parser instance cannot be shared (opposite sides of IPC boundary), but parser code lives in shared/ workspace if extracted"
+        },
+        {
+            "from":  "session-overview-bar",
+            "to":  "terminal-rendering",
+            "type":  "coupled-decision",
+            "note":  "thumbnail-model вЂ” effectively resolved 2026-04-19 in coupled explore: option (a) coloured tile + session name + pulsing border for MVP; options (b) text-snippet and (c) canvas-snapshot rejected as noise-not-signal in an 8-session bar, revisit only on concrete product driver. `serialize` addon included in terminal-rendering mandatory set for scrollback-restore, keeps option-(b) upgrade cheap. Awaits formal /architector:decide to lock."
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "terminal-rendering",
+            "type":  "coupled-decision",
+            "note":  "backpressure-strategy вЂ” effectively resolved 2026-04-19: 16ms coalesce for renderer terminal output"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "session-overview-bar",
+            "type":  "coupled-decision",
+            "note":  "backpressure-strategy вЂ” effectively resolved 2026-04-19: 250вЂ“500ms coalesce for tile updates"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "status-detection",
+            "type":  "coupled-decision",
+            "note":  "backpressure-strategy вЂ” effectively resolved 2026-04-19: zero coalescing (status-change is user-visible latency path)"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "ipc-architecture",
+            "type":  "coupled-decision",
+            "note":  "security-posture вЂ” effectively resolved 2026-04-19: sandbox=true + contextBridge from day one"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "input-focus-management",
+            "type":  "coupled-decision",
+            "note":  "security-posture вЂ” sandbox=true affects preload-based hotkey registration"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "input-focus-management",
+            "type":  "coupled-decision",
+            "note":  "security-posture вЂ” three-way coupling with electron-shell"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "electron-shell-packaging",
+            "type":  "dependency",
+            "note":  "main + preload + renderer bundles produced here are the input to electron-builder's files config"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "shared IPC types live in shared/ folder both build contexts import via @shared/* alias (electron-vite scaffold convention)"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "xterm.js addons/worker bundling crosses the Vite config; renderer-side Vitest + jsdom is the testing seam"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "status-detection",
+            "type":  "shared-concern",
+            "note":  "pure-function detector is prime Vitest unit target; byte-fixtures-in-code is the committed test strategy; strategy (c) fake-shell fixture documented as upgrade path"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "persistence-layer",
+            "type":  "shared-concern",
+            "note":  "RESOLVED MOOT 2026-04-19: JSON backend selected in persistence-layer explore; no native-module dependency, no externalizeDepsPlugin treatment needed. Retained with closure note (not removed) to prevent the question being reopened without context."
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "electron-shell-packaging",
+            "type":  "coupled-decision",
+            "note":  "toolchain-meta-framework вЂ” effectively resolved 2026-04-19 by electron-vite choice: its out/ layout feeds electron-builder's files config"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "ipc-architecture",
+            "type":  "coupled-decision",
+            "note":  "toolchain-meta-framework вЂ” effectively resolved 2026-04-19 by electron-vite choice: its shared/ scaffold hosts the handwritten-TS typed contract workspace"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "session-history-sidebar",
+            "type":  "coupled-decision",
+            "note":  "rolling-window retention policy вЂ” decided 2026-04-19 in persistence-layer explore: 90 days OR 500 sessions (whichever first), pinned sessions exempt. Sidebar owns the UX surface, persistence owns enforcement/storage semantics. Both nodes must honour the same rule."
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "e2e-testing",
+            "type":  "dependency",
+            "note":  "e2e runs the packaged binary emitted by electron-builder; this node cannot exist before electron-shell-packaging produces a runnable artifact"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "e2e-testing",
+            "type":  "dependency",
+            "note":  "e2e consumes the project scaffold, TS build output, and tooling produced here; e2e owns the GitHub Actions story build-toolchain defers"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "e2e-testing",
+            "type":  "shared-concern",
+            "note":  "smoke suite must exercise real node-pty spawn on Windows; regressions in PTY integration are exactly the class of bug e2e catches. Added 2026-04-19 via e2e-testing explore: new IPC surface `killAllSessions()` required for bulk teardown вЂ” exposed for e2e afterEach dogfooding, uses the same tree-kill path as single-session kill; 15s confirmation timeout before OS-sweep escape hatch"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "e2e-testing",
+            "type":  "shared-concern",
+            "note":  "`killAllSessions()` IPC command added to the contract specifically for e2e afterEach teardown вЂ” dogfoods the tree-kill path locked in pty-session-manager. Envelope shape: request { } в†’ response IpcError | { killedCount }. Timeout not baked into IPC contract (Playwright owns 15s wall-clock); command simply returns when pty-session-manager's promise-chain teardown settles. Added 2026-04-19 via e2e-testing explore"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "e2e-testing",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via e2e-testing explore: two main-process startup hooks required day-one. (a) `app.setPath('userData', process.env.TERMINUS_USERDATA ?? defaultLocalAppData)` read BEFORE whenReady вЂ” composes with the locked LocalAppData default; (b) `isE2E = process.env.TERMINUS_E2E === '1'` boolean resolved once at startup, gates electron-updater init-skip, crash-reporter init-skip, log-sink redirect (file в†’ stderr), first-launch welcome UI suppression, and titlebar `-webkit-app-region: drag` clearance. Tray icon + powerMonitor explicitly NOT gated (tray exercised by smoke suite quit-from-tray; powerMonitor has no test interference). Both hooks are architectural day-one bakes, not retrofits"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "e2e-testing",
+            "type":  "shared-concern",
+            "note":  "userData path must resolve correctly in packaged mode; startup Zod validation must survive a fresh userData tempdir per test run"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "build-toolchain",
+            "type":  "shared-concern",
+            "note":  "tree-kill added to dependency manifest (pure JS, no native surface) for process-tree termination on Windows. Windows Job Objects documented as named upgrade path вЂ” trigger: zombie processes or file-lock issues in real use; native-build cost category matches better-sqlite3 (ABI rebuild per Electron version, ASAR-unpack, CI step), not paid speculatively. Added 2026-04-19 via pty-session-manager explore"
+        },
+        {
+            "from":  "status-detection",
+            "to":  "electron-shell-packaging",
+            "type":  "shared-concern",
+            "note":  "powerMonitor (Electron main-process API) consumed by status-detection for suspend/wake timer robustness вЂ” suspend pauses idle timers, resume resets them so sessions appear as if no time passed during sleep. Shell provides the main-process runtime that hosts the API; status-detection is the consumer. Not a new packaging dependency (powerMonitor is part of Electron's surface), but the dependency chain is explicit so future shell-side refactors preserve the hook. Added 2026-04-19 via status-detection explore"
+        },
+        {
+            "from":  "status-detection",
+            "to":  "build-toolchain",
+            "type":  "shared-concern",
+            "note":  "ansi-parser (or node-ansiparser) ~15KB pure-JS npm dep added to main/'s package scope for ANSI state tracking (CSI/OSC/DCS/printable events). No native build surface, no electron-rebuild or asarUnpack concern. xterm.js headless in main rejected as over-pay вЂ” kept as named upgrade path in status-detection.md for tool-use sub-state detection (v0.3+). Added 2026-04-19 via status-detection explore"
+        },
+        {
+            "from":  "status-detection",
+            "to":  "e2e-testing",
+            "type":  "shared-concern",
+            "note":  "Smoke-scope addition: verify status transition wiring end-to-end against packaged binary using a scripted fake-shell fixture вЂ” same fixture binary as build-toolchain's strategy (c) upgrade path serves both Vitest (correctness) and Playwright (wiring). Test flow: fake-shell emits output в†’ idle silence past detection.idleTimeoutMs в†’ exit; smoke verifies tile renders active в†’ idle/waiting в†’ stopped. ~40s boot-time budget. Added 2026-04-19 via status-detection explore"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "persistence-layer",
+            "type":  "shared-concern",
+            "note":  "sessions.json v1 durable layout shape concretised 2026-04-19 via layout-engine explore: `{ activeMode: '1col'|'2col'|'3col'|'4col', panes: (string|null)[], sizes: number[] }`. Invariants: panes.length === sizes.length === slotCountFor(activeMode); sizes sum to 1.0; mode change resets sizes to equal distribution (no per-mode memory). `focusedSessionId` explicitly NOT persisted вЂ” transient overlay only, Zod schema excludes it. v1 schema carries these fields from day one; no migration needed"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via layout-engine explore: `resizePane()` single-caller invariant вЂ” `xterm.resize(cols, rows)` may ONLY be called from layout-engine's `resizePane()` utility, never independently elsewhere. EXTENDED 2026-04-19 via terminal-rendering explore: `fit.fit()` (xterm.js fit addon, part of locked mandatory addon set) joins as third gated call-site alongside `xterm.resize()` and `pty.resize()`; `fit.proposeDimensions()` stays free (read-only computation). Three call-sites total covered by one ESLint no-restricted-syntax rule, or inline invariant comment plus a grep-based single-call-site test. Violation symptom: xterm visual extent drifts from PTY column count OR container dimensions drift from computed cols/rows вЂ” wrap artefacts, TUI corruption, 'blank columns at right edge', post-DPI-change blurry text. Three joint concerns with this node: (1) hidden-pane mount strategy via visibility: hidden, (2) original resizePane invariant on xterm.resize, (3) extended invariant on fit.fit"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "pty-session-manager",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via layout-engine explore: `resizePane()` single-caller invariant вЂ” `pty.resize(cols, rows)` may ONLY be called from layout-engine's `resizePane()` utility, never from pty-session-manager directly or anywhere else. Paired with the equivalent xterm.resize() constraint on terminal-rendering. Layout-engine fires exactly one pty.resize() per affected pane on divider-drag mouseup (not per-mousemove вЂ” ConPTY renegotiates columns per call and TUIs redraw badly under fast-repeated resize storms)"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "input-focus-management",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via layout-engine explore: hotkey class split. Ctrl+1/2/3/4 are durable-state writes (set activeMode, trigger lossy re-slotting, persist across restart). Ctrl+F and double-click on pane/tile are transient-overlay toggles (set focusedSessionId, in-memory only, cleared at restart). Registry-shape implication: each hotkey entry carries a class: 'durable' | 'transient' field. Orthogonal to disabled-action states (Kill/Restart/Interrupt during stopping PTY status). Ctrl+F namespace claimed by focus-overlay вЂ” terminal-scoped find-in-scrollback must use Ctrl+Shift+F or equivalent if ever added. EXTENDED 2026-04-19 via input-focus-management explore: Ctrl+Tab / Ctrl+Shift+Tab added to the transient class (pane-focus cycle, in-memory only, wraps at ends) вЂ” same class as Ctrl+F and double-click. Focus visual = 2вЂ“3px accent border on focused pane composes as an orthogonal layer with dashed-empty (layout-engine), greyed-stopping (pty-session-manager), and restoreError-в—‹ (pty-session-manager) chrome. Terminal panes receive tabindex=-1 вЂ” removed from DOM Tab traversal entirely; pane focus reachable only via click or Ctrl+Tab. Elegant resolution to 'Tab inside terminal reaches PTY' gotcha without dispatcher special-casing"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "session-overview-bar",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via layout-engine explore: framing reinforcement вЂ” bar is the canonical source of truth for the set of sessions; layout is a viewport onto that set. Every eviction path in layout-engine (mode-downgrade left-to-right truncation, swap-onto-occupied-pane, explicit pane в†’ bar drag) resolves to bar. Sessions never 'lost to layout' вЂ” always remain findable in the bar, re-placeable by drag. This framing is architecturally load-bearing; both nodes depend on it. Composes with existing count-based overflow dependency"
+        },
+        {
+            "from":  "layout-engine",
+            "to":  "status-detection",
+            "type":  "non-dependency",
+            "note":  "Added 2026-04-19 via layout-engine explore as EXPLICIT ARCHITECTURAL INVARIANT (not loose cross-reference). Layout-engine MUST NOT read status or activity data from status-detection. Eviction order is purely positional (left-to-right `panes.slice(0, newSlotCount)`), never activity-aware. If a future change introduces activity-aware eviction (MRU-preserving downgrade, status-biased placement, anything routing lastActivityAt / status / detector output into layout state), that decision requires revisiting BOTH nodes jointly вЂ” it is not a local layout-engine change. Purpose: prevent coupling being introduced incrementally as a 'small improvement' without architectural review. A monitoring tool should not second-guess deliberate user placement with 'the app knows better' heuristics. Enforcement: status-detection exports no API surface intended for layout-engine consumption; any PR introducing an import from status-detection into layout-engine (including indirect вЂ” shared hook, context provider, activity-ranking utility) triggers review against this invariant"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via terminal-rendering explore: four new settings.json v1 fields land here вЂ” rendering.webglEnabled (boolean, default false, opt-in for WebGL addon; canvas default avoids GL-context fragility on RDP/Parallels/integrated drivers), rendering.fontFamily (string, default 'Cascadia Mono, Consolas, \\'Courier New\\', monospace' вЂ” Windows 11 terminal font stack), rendering.fontLigatures (boolean, default false вЂ” ligatures mis-align with box-drawing chars used by Claude Code), rendering.scrollbackLines (number, default 5000, clamp [1000,100000] вЂ” configurable scrollback depth). Brings settings.json v1 total from 8 в†’ 12. Zod schema must include these day-one; no migration. Serialize-addon invariant: snapshot filled lines only, not allocated buffer вЂ” high scrollbackLines settings do not linearly increase snapshot cost"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "Strengthened 2026-04-19 via terminal-rendering explore (upgraded from plain dependency): two touchpoints. (1) interruptSession(sessionId) IPC command + Ctrl+C-PTY-passthrough are complementary, not conflicting. Terminal-focused Ctrl+C goes through xterm native passthrough (never app-level); unfocused / right-click-menu / context-menu interrupt goes through interruptSession в†’ pty.write('\\x03'). Both paths produce the same byte; no double-fire, no conflict. The no-POSIX-SIGINT inline comment warning applies equally. (2) restartCount durable field sources the scrollback divider-marker text. On each same-ID restart, terminal-rendering injects `\\r\\n\\x1b[2m--- restarted HH:MM (Г—N) ---\\x1b[0m\\r\\n` where N = restartCount. Cumulative across app quit/reopen cycles by design (matches same-ID identity semantic). Data-model exposure covered by existing status-change IPC envelope + durable read from sessions.json; no new surface"
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "pty-session-manager",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via input-focus-management explore: Ctrl+Shift+K and Ctrl+Shift+W are aliases вЂ” both call killFocusedSession(). Implementer constraint: MUST NOT split into two handlers; one function, two registered keybindings in hotkeys.ts pointing to it. Disabled-action state during stopping PTY status applies to both aliases identically (single action-registry entry is source of truth; no-op pressed-during-stopping, no toast). Ctrl+W (unmodified) is NOT an alias вЂ” swallowed by before-input-event with 'Did you mean Ctrl+Shift+K?' toast for first 3 occurrences (in-memory count, not persisted) then silent no-op, neutralising Electron's default close-window behaviour without binding a destructive action to a single unmodified key"
+        },
+        {
+            "from":  "ipc-architecture",
+            "to":  "input-focus-management",
+            "type":  "dependency",
+            "note":  "Added 2026-04-19 via input-focus-management explore: new renderer в†’ main IPC event 'focus-context-changed' carries { context: 'terminal' | 'sidebar' | 'dialog' | 'global', sessionId?: string } вЂ” sessionId is ABSENT (not null, not undefined-but-keyed) for all non-terminal contexts; consumers MUST guard on context === 'terminal' before reading sessionId. Main holds latest value in module-level variable for synchronous read by before-input-event dispatcher on each keystroke (no per-keystroke roundtrip). Zero-coalesce backpressure (user-visible dispatch correctness вЂ” stale focus context causes hotkeys to fire in wrong surface; same rationale as status-change). Event direction is one-way: renderer в†’ main only; main never pushes focus-context-changed back"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "input-focus-management",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via input-focus-management explore: focus-trap npm (~8KB, pure JS) added as renderer-scope runtime dep for modal focus-trap (primary consumer: new-session-dialog). No native build surface, no electron-rebuild or asarUnpack concern. tinykeys explicitly NOT added вЂ” hand-rolled hotkey matcher (~40 LoC, zero dep) matches project idiom (tree-kill / JSON / canvas lineage); tinykeys remains a documented upgrade path if chord support (VSCode-style Ctrl+K Ctrl+S) ever lands. Migration path = refactor hotkeys.ts only, not architectural"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "input-focus-management",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via input-focus-management explore as DELIBERATE NO-OP: zero new settings.json fields from this explore. ctrlWToastCount stays in-memory only (Ctrl+W toast fires 3Г— per process lifetime then silent; 3 extra toasts after reinstall not worth a schema field). copyOnSelect rejected for MVP, so no rendering.copyOnSelect field. Rebindable-hotkeys deferred (no hotkeys.userOverrides schema yet вЂ” hotkeys.ts in code is the day-one source). settings.json v1 field count remains at 12. Retained in connections list to prevent the 'should input-focus-management contribute fields?' question being reopened without context"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "ipc-architecture",
+            "type":  "dependency",
+            "note":  "Added 2026-04-19 via new-session-dialog explore: new request/response command focusSession({ sessionId }): void for 'Focus existing session' secondary button in same-folder-duplicate warning banner. Renderer в†’ main, request/response. Error envelope: structured IpcError { code: 'SESSION_NOT_FOUND', message: 'Session no longer exists', cause?: string } вЂ” never thrown Error, matches the locked IpcError envelope discipline. Renderer handles SESSION_NOT_FOUND by dismissing dialog silently + optional brief toast 'Session no longer available' (race case: session aged out or killed between banner render and button click). No timeout in IPC contract (synchronous focus apply); no backpressure concern (single request/response per user action)"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "session-overview-bar",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via new-session-dialog explore: tile context menu gains 'Duplicate' item. Opens new-session-dialog prefilled with source tile's folderPath + name-suffixed ' (N+1)' (auto-advance against existing same-folder sessions) + source model. Composes with existing tile context-menu items (Interrupt / Kill / Restart / Copy / Rebind (folder-missing only) / Remove); Duplicate is always enabled when tile renders. Behaviour identical to Duplicate on sidebar rows вЂ” one dialog-entry-point path, two surfaces firing it. Shared <SessionContextMenu> component opportunity (composes with existing <SessionRow>/<SessionTile> shared-component opportunity). Duplicate on folder-missing tile STILL enabled; dialog surfaces 'Folder not found' field-level error per let-the-dialog-validate discipline"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "session-history-sidebar",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via new-session-dialog explore: sidebar row context menu gains 'Duplicate' item. Same prefill + auto-advance-suffix behaviour as overview-bar tile Duplicate. Also: recent-paths in new-session-dialog is DERIVED from this same session history (store.sessions.getRecentPaths(10) reads from sessions.json). Pinned-exempt retention (90d/500-row) means pinned sessions contribute to Recent longer than window otherwise allows вЂ” consistent with 'pinned sessions don't age out' mental model. Shared <SessionContextMenu> component opportunity (row + tile) composes with existing <SessionRow>/<SessionTile> shared-component opportunity"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "electron-shell-packaging",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via new-session-dialog explore: named v0.2 UPGRADE PATH (not MVP) вЂ” tray 'Recent' submenu. Intent: tray menu gains Recent submenu showing top-10 MRU paths (same store.sessions.getRecentPaths(10) function as dialog's in-dialog + toolbar dropdowns); clicking a path opens app window with dialog prefilled. Activation trigger: tray discoverability becomes a real friction point. Implementation location when activated: tray-menu construction in main-process (already hosts tray); no architecture shift required. Retained as closure note to prevent question reopening without context"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "build-toolchain",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via new-session-dialog explore: string-argv npm (~1KB, pure JS) named as an UPGRADE PATH for command-field quoted-argument support; NOT a MVP dep. Current MVP = naive command.trim().split(/\\s+/) inside pty-session-manager.spawn() with documented limitation (spaces inside quoted arg values not preserved). Activation trigger: concrete user report, not speculative. Also: shell-syntax parsing explicitly NOT supported as an upgrade path вЂ” product-level invariant (Terminus spawns via node-pty directly, not shell); shell-operator rejection at dialog level is the permanent answer, not a deferred capability"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "new-session-dialog",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via session-history-sidebar explore: two touchpoints. (1) Sidebar row context menu Duplicate item opens new-session-dialog prefilled (from new-session-dialog explore). (2) Recent-paths in new-session-dialog is DERIVED from this sidebar's session list via store.sessions.getRecentPaths(10) = distinct(folderPath).sort(by MAX(lastRestartAt ?? 0, createdAt) desc).slice(0,10) [sort key patched 2026-04-26]. Removed sessions (hard-deleted) do NOT contribute to Recent вЂ” by design; undo within 5s window restores the row AND its contribution. Retention-window eviction also drops folders from Recent silently (matches 'old projects fall off the list' mental model). Pinned-exempt retention means pinned sessions' folders contribute to Recent longer than window would otherwise allow"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "build-toolchain",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via session-history-sidebar explore: fuse.js (~15KB) named as UPGRADE PATH for fuzzy search on sidebar name/path filter if typo-pain reported by users. NOT a MVP dep. Current MVP = case-insensitive substring over name+folderPath (~20 LoC inline, zero runtime dep). Substring matches predictable-results idiom; fuzzy introduces 'why is this here?' moments. Migration = swap substring matcher for Fuse instance; not architectural. Activation trigger: concrete user report, not speculative. Consistent with string-argv / tinykeys 'named-upgrade-not-speculative-dep' lineage"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "input-focus-management",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-19 via session-history-sidebar explore: sidebar is a CONSUMER of input-focus-management's Tab-order contract (cluster-3 lock вЂ” sidebar rows use arrow keys within list, Enter activates, Tab exits to next region). Sidebar search input at top of panel does NOT claim a new hotkey вЂ” Ctrl+Shift+F (terminal search) and Ctrl+F (focus-overlay) namespaces stay unpolluted; visible-input-over-new-hotkey is correct trade-off for v0.4 feature where namespace pressure is already high. Click/Enter primary action on sidebar rows matches overview-bar tile-click semantics вЂ” one mental model, no per-surface dispatcher special-casing. Sidebar collapse keyboard shortcut not claimed in this round; implementation-detail follow-up for /architector:decide on either node"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "ipc-architecture",
+            "type":  "non-contribution",
+            "note":  "Added 2026-04-19 via session-history-sidebar explore as CONFIRMATION: no new IPC commands or events from sidebar explore. All operations reuse existing contract surface вЂ” restartSession (click-to-restart), existing delete Store-facade path (Remove + in-memory undoStash wrapper on renderer side), existing updatePinOrder session-patch (drag-to-reorder), pure renderer-side filter for search, existing Rebind/Reveal/Duplicate surfaces. Retained as explicit closure edge to prevent future re-opening of the 'does sidebar need dedicated IPC' question without context"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "layout-engine",
+            "type":  "open-question",
+            "note":  "Added 2026-04-19 via session-history-sidebar explore as EXPLICIT OPEN CROSS-NODE QUESTION (flagged, deferred to joint /architector:decide): drag-from-sidebar-row в†’ layout-pane is UNSPECIFIED. Layout-engine's locked drag semantics (pure swap, barв†”pane + paneв†”pane) do NOT cover sidebar-row as a drag source. Two options: (i) extend drag-semantics to accept sidebar-row as drag source (restarts in target pane, reuses swap mechanism вЂ” barв†”pane is matching primitive); (ii) no sidebarв†’pane drag вЂ” click-to-restart uses default layout-engine placement logic, user who wants specific pane restarts from sidebar then drags from bar. Lean: defer to (ii) for MVP вЂ” click-to-restart covers common case; drag-from-sidebar is power-user polish. Must be resolved jointly because both nodes need to agree on same answer. Not MVP-critical"
+        },
+        {
+            "from":  "pty-session-manager",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: two impacts on pty-session-manager. (1) New error code PTY_SPAWN_FAILED added to v1 catalogue for node-pty throws at spawn time (permissions, missing command, chdir denied); cause field carries underlying error text; renderer surface = dialog field error (if from new-session-dialog) OR inline terminal message (if from session restart). (2) killAllSessions(timeoutMs?: number): Promise<void> V1 API SIGNATURE LOCK вЂ” timeout parameter day-one, NOT retrofit. Default = no timeout (user-initiated shutdown). mainErrorHandler passes 3000 during orderly-shutdown sequence. CRITICAL: must RESOLVE (not reject) on timeout so app.exit(1) proceeds regardless. Implementer must not design killAllSessions as fire-and-forget void вЂ” promise resolution is the handshake gating the next shutdown step. Mirror-note in pty-session-manager.md carries the full constraint"
+        },
+        {
+            "from":  "electron-shell-packaging",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: mainErrorHandler.ts registered once before whenReady from this node's launch sequence вЂ” catches process.on('uncaughtException') + process.on('unhandledRejection'); three-mode gated (prod=orderly shutdown dialog, dev=log+rethrow, E2E=force log+rethrow). Prod orderly-shutdown sequence: killAllSessions(3000) в†’ Store.flush() в†’ tray cleanup (destroy icon) в†’ Relaunch/Quit dialog в†’ app.relaunch()+app.exit(1) or app.exit(1). Startup modal for STORAGE_CORRUPTED carve-out lives in this node's launch sequence: reads persistence-layer's recovery-result channel before whenReady completes; blocks whenReady until user confirms 'Terminus recovered from backup...' modal. Tray cleanup step also required for normal user-quit path (from tray menu) вЂ” same tray-destroy semantics. No new Electron API surface вЂ” process.on / app.exit / app.relaunch / dialog.showMessageBox all already in use"
+        },
+        {
+            "from":  "persistence-layer",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: persistence-layer is the ORIGIN of both warn-don't-block invariant carve-outs. (1) STORAGE_CORRUPTED вЂ” raised mid-run on Zod validation failure; renderer surface = startup modal (carve-out #1 of invariant; startup-time corruption handled in-process before whenReady via existing per-file recovery policy вЂ” sessions 3-snapshot rotation + settings quarantine+defaults; IPC code is for the rare mid-run detection path). (2) STORAGE_WRITE_FAILED вЂ” raised when write-file-atomic rename fails (disk full, permissions, antivirus lock); renderer surface = persistent banner (carve-out #2; banner persists until next successful write; renderer subscribes to state flag Store facade toggles; silent swallow would equal silent data loss вЂ” explicitly banned). Both codes are the ONLY two exceptions to warn-don't-block. cause field on IpcError envelope carries OS-level error detail (EACCES, ENOSPC, EBUSY) for actionable troubleshooting. Store.flush() is consumed by mainErrorHandler orderly-shutdown sequence"
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: warn-don't-block architectural invariant ownership formally transferred to ipc-architecture. Ctrl+W toast (cluster 2 lock in input-focus-management) is cited as the FIRST EMERGENCE of the principle вЂ” canonical instance across the app alongside duplicate-folder banner (new-session-dialog), Remove-undo toast (session-history-sidebar), PTY_STOPPING silent discard, SESSION_NOT_FOUND silent dismiss. Error-surface discipline (field-level in dialogs, toasts for transient background events) also lifted to cross-cutting ownership. No behaviour change in input-focus-management вЂ” invariant codifies what Ctrl+W already does; ownership transfer is architectural housekeeping so future cross-cutting warn-don't-block questions have one authoritative home"
+        },
+        {
+            "from":  "e2e-testing",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: isE2E boolean (locked in e2e-testing) is extended with one NEW gate-point вЂ” mainErrorHandler three-mode branch uses isE2E to force log+rethrow (NOT orderly-shutdown dialog). Rationale: Playwright cannot dismiss native Electron dialogs; an error-caught-with-dialog hangs tests and hides failures; force-crash surfaces stack loudly and lets Playwright see process die. Existing isE2E gate list (suppress welcome UI, titlebar drag, electron-updater, crash reporter, file logging) extended by one: mainErrorHandler behaviour on catch differs (NOT a 'gate off' вЂ” handler stays registered; the response-to-catch differs). No new smoke scenarios required; existing 5min boot budget unchanged. killAllSessions() afterEach teardown continues to pass NO timeout argument (different caller than mainErrorHandler's 3000)"
+        },
+        {
+            "from":  "new-session-dialog",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: field-level error discipline (locked in new-session-dialog cluster 1) is cited as second emergence of the warn-don't-block lineage. Error codes surfaced from this dialog's flows: FOLDER_MISSING (dialog field error at submit), PTY_SPAWN_FAILED (dialog field error when spawn triggers node-pty throw, cause carries underlying message), SESSION_NOT_FOUND (silent dismiss + optional brief toast for focusSession race). Folder-picker cancellation CLARIFIED as NOT an error: { cancelled: true } discriminated response variant on picker IPC, never IpcError вЂ” cancellation is valid user intent. Shell-operator rejection is dialog-internal validation (never crosses IPC, not an error code). Duplicate-folder yellow banner is warn-don't-block canonical instance, NOT a FOLDER_DUPLICATE error code. Surface rules centralised in ipc-architecture вЂ” dialog references matrix, does not duplicate"
+        },
+        {
+            "from":  "build-toolchain",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore as NO-NEW-DEP CONFIRMATION: error-handling infrastructure is pure app code. mainErrorHandler.ts = pure Node/Electron (process.on, app.exit, app.relaunch, dialog.showMessageBox вЂ” all already in use). Three-layer React error boundaries = pure React (componentDidCatch, getDerivedStateFromError); hand-rolled class-component boundaries ~20 LoC each (3 total); react-error-boundary npm (~5KB) named as upgrade path if reset-keys / hook-API ever needed. logRendererError IPC command = new surface, no new dep (multiplexed IPC contract already locked; winston handler from status-detection mirror-note). isDev from electron-vite env (no new dep); isE2E from TERMINUS_E2E env (locked in e2e-testing). shared/ipc-errors.ts = new source file in the already-locked shared/ folder, pure TypeScript type code. Strong signal: locked patterns (shared/ + TS project refs + ESLint import-boundary) compose cleanly with cross-cutting ownership additions; zero npm impact"
+        },
+        {
+            "from":  "session-history-sidebar",
+            "to":  "ipc-architecture",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-20 via ipc-architecture error-handling ownership explore: Remove-undo toast pattern (5s window + single-slot in-memory stash) cited as CANONICAL warn-don't-block instance, listed explicitly alongside Ctrl+W / duplicate-folder-banner / PTY_STOPPING / SESSION_NOT_FOUND as the five examples in ipc-architecture's error-handling strategy section. Undo toast is deliberate warn-with-recovery вЂ” neither blocking nor silent. Ephemeral undoStash (deliberate no-op on persistence) composes naturally with the invariant's shape. No IPC error codes originate from this node; existing sidebar IPC surfaces (restartSession, session-delete, updatePinOrder) flow error responses through the v1 catalogue (e.g. PTY_NOT_FOUND on click-to-restart race; STORAGE_WRITE_FAILED on Remove-time write failure surfaces via persistent banner, NOT swallowed by undo flow). Upgrades the existing non-contribution edge to a shared-concern since this node is now explicitly cited as a canonical instance of the invariant"
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "terminal-rendering",
+            "type":  "coupled-decision",
+            "note":  "keyboard-dispatch-contract -- effectively RESOLVED 2026-04-22 via input-focus-management /architector:decide: three-layer dispatch (before-input-event in main + attachCustomKeyEventHandler in renderer + context menus); xterm.js keyEventHandler is the shared integration site; Ctrl+C NEVER a global accelerator (xterm native when focused, interruptSession IPC when unfocused via pty.write 0x03); Ctrl+V routed via before-input-event -> terminal.paste(); copy-from-selection = Ctrl+Shift+C (reads terminal.getSelection -> clipboard) + right-click Copy; copyOnSelect REJECTED for MVP (no rendering.copyOnSelect field); modal-open context flag from input-focus-management focus-trap suppresses PTY key routing while dialog active. Awaits formal /architector:decide on terminal-rendering to lock."
+        },
+        {
+            "from":  "input-focus-management",
+            "to":  "new-session-dialog",
+            "type":  "coupled-decision",
+            "note":  "dialog-focus-contract -- effectively RESOLVED 2026-04-22 via input-focus-management /architector:decide: focus-trap npm (~8KB, pure JS) activates on modal mount; returnFocusOnDeactivate = true (Esc returns focus to element held before open); modal-open context flag propagates to every terminal attachCustomKeyEventHandler to suppress PTY key routing while modal active; Ctrl+T is the hotkey trigger (in 15-entry allow-list); Tab order cycled by focus-trap standard mechanics; hand-rolled trap REJECTED on a11y-correctness grounds; New Session Dialog is the primary consumer. Awaits formal /architector:decide on new-session-dialog to lock."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "status-detection",
+            "type":  "dependency",
+            "note":  "Added 2026-04-27 via /architector:map - status-detection owns the ANSI parser instance and the rung architecture; shell-integration provides rung 1 (OSC 133 markers) on top. Mutual edge: status-detection also depends on shell-integration (see back-edge). Practically a shared-concern split: status-detection owns parser machinery, shell-integration owns protocol/emission/snippets. status-detection is implementable today using rungs 2+3 only; shell-integration's /decide completes rung 1."
+        },
+        {
+            "from":  "status-detection",
+            "to":  "shell-integration",
+            "type":  "dependency",
+            "note":  "Added 2026-04-27 via /architector:map - back-edge of the shell-integration <-> status-detection coupling. Once shell-integration /decide lands, the spinner allow-list and prompt-glyph hint subsystems become fully redundant (or stay as fallback-only) - that re-scope edit lands in status-detection.md without re-opening its decided status. Already declared in status-detection.md ## Connections (post-2026-04-27 re-scope)."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "pty-session-manager",
+            "type":  "dependency",
+            "note":  "Added 2026-04-27 via /architector:map - pty-session-manager's spawn() env-passthrough is the injection surface for strategy (c) per-spawn env injection. No contract change needed; full process.env passthrough was already locked in pty-session-manager's 14-part bundle (2026-04-20). shell-integration just consumes that surface."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "persistence-layer",
+            "type":  "dependency",
+            "note":  "Added 2026-04-27 via /architector:map - proposes two new settings.json v1 fields: shellIntegration.enabled (default true) and shellIntegration.autoInjectMode (off|env|rcfile, default env). Schema delta to confirm during shell-integration's /decide. persistence-layer.md already cross-references these as 'pending additions' (count grows from 12 to 14 if both land at MVP)."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "electron-shell-packaging",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-27 via /architector:map - shell-integration scripts (terminus.bash/zsh/fish/ps1) ship as bundled resources under resources/shell-integration/. Packaging needs to know about this directory if added; ASAR-unpack only required if rcfile injection (b) is ever activated. At MVP with strategy (c) env-injection, scripts can stay packed inside ASAR (read at spawn time, written to env)."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "new-session-dialog",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-27 via /architector:map - discoverability surface for the (a) opt-in instructions path: 'Click here to copy your shell integration snippet for ~/.zshrc.' Only relevant if MVP picks (a) or (b); pure (c) env-injection means new-session-dialog has zero shell-integration UI. /decide on injection-strategy will resolve this."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "terminal-rendering",
+            "type":  "shared-concern",
+            "note":  "Added 2026-04-27 via /architector:map - parser-precedence invariant: OSC 133 must reach status-detection's main-process parser before any renderer-side strip pass. xterm.js consumes OSC 0/2/4/8 itself; OSC 133 must pass through unconsumed. Already aligned with status-detection's main-process-detection-before-IPC architecture. terminal-rendering.md already declares this invariant (post-2026-04-27 update)."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "pty-session-manager",
+            "type":  "coupled-decision",
+            "note":  "Added 2026-04-27 via /architector:map - shell-integration-injection-strategy: 4-way coupled decision (shell-integration + pty-session-manager + new-session-dialog + electron-shell-packaging) on which strategy ((a) opt-in / (b) consent rc-mod / (c) env-injection / (d) shell startup args) ships at MVP. Recommendation per shell-integration triage: (c) env-injection with (a) doc fallback; defer (b) until concrete friction. First new coupled decision since 2026-04-19."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "new-session-dialog",
+            "type":  "coupled-decision",
+            "note":  "Added 2026-04-27 via /architector:map - second leg of shell-integration-injection-strategy 4-way coupling. new-session-dialog's involvement is conditional: only material if (a) opt-in or (b) consent strategy is selected (then dialog hosts the discoverability/consent flow). If pure (c) env-injection ships, new-session-dialog has zero contribution and this edge resolves as no-op."
+        },
+        {
+            "from":  "shell-integration",
+            "to":  "electron-shell-packaging",
+            "type":  "coupled-decision",
+            "note":  "Added 2026-04-27 via /architector:map - third leg of shell-integration-injection-strategy 4-way coupling. electron-shell-packaging's involvement is conditional: ASAR-unpack of resources/shell-integration/ is only required if (b) consent rc-mod activates (snippets must be readable from disk for the user's shell to source them). (c) env-injection can keep scripts ASAR-packed since they're read by main-process Node before being passed via env."
+        }
+    ],
+    "sessions":  [
+        {
+            "date":  "2026-04-18",
+            "skill":  "new",
+            "summary":  "Initial brainstorm вЂ” 11 nodes created (7 from user spec + 4 splits/additions: Persistence Layer, Terminal Rendering, IPC Architecture, Input & Focus Management)"
+        },
+        {
+            "date":  "2026-04-18",
+            "skill":  "triage",
+            "summary":  "Triaged all 11 raw-idea nodes вЂ” seeded expert discussion points, hidden concerns, gotchas, and key questions for exploration"
+        },
+        {
+            "date":  "2026-04-18",
+            "skill":  "map",
+            "summary":  "Mapped relationships across all 11 nodes вЂ” 25 dependencies, 8 shared concerns, 3 coupled-decision groups (thumbnail-model, backpressure-strategy, security-posture); no merges or splits needed"
+        },
+        {
+            "date":  "2026-04-18",
+            "skill":  "explore",
+            "summary":  "Explored electron-shell-packaging вЂ” locked 6 directions (electron-builder + electron-updater, GitHub Releases, frameless custom titlebar, code-portable-only installer, unsigned initially with pre-public-release revisit rule, opt-in local log export instead of Sentry); promoted Win11 snap-layout and multi-monitor DPI to explicit day-one requirements; surfaced scope-break вЂ” created new blocking node build-toolchain (TS + Vite + ESLint + Vitest) as raw-idea with triage seeds for next-session explore+decide; added 2 connections (build-toolchain в†’ electron-shell-packaging dep, build-toolchain в†” ipc-architecture shared-concern); electron-shell-packaging maturity raw-idea в†’ explored; re-map recommended before further exploration"
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored ipc-architecture вЂ” resolved all 6 triage questions into leans: (1) backpressure = per-consumer fan-out (16ms render, 250вЂ“500ms overview, zero-coalesce status), driven by product promise that status dot cannot lag; (2) Status Detection lives in MAIN process вЂ” architectural shift, raw byte firehose no longer crosses IPC, mirror-noted in status-detection.md; (3) typed contract = handwritten TS in shared module, no Zod at IPC boundary because main+renderer ship together from same monorepo; Zod reserved for persistence startup reads (external boundary in time), mirror-noted in persistence-layer.md; (4) channel granularity = multiplexed with sessionId in payload, O(1) listeners; (5) error envelope = IpcError { code, message, cause?, stackDigest? }, never throw raw Error across IPC; (6) contract version = single APP_VERSION handshake on renderer connect, no per-message v field; (7) sandbox = true + contextBridge from day one (strict posture). Added cancellation pattern (AbortSignal-over-IPC) as one-line note. ipc-architecture maturity raw-idea в†’ explored. Coupled decisions (backpressure-strategy, security-posture) effectively resolved but still need formal /architector:decide to lock"
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "map",
+            "summary":  "Re-map after ipc-architecture explore вЂ” surfaced process-boundary grouping (main: pty-session-manager + status-detection + persistence writer; renderer: terminal-rendering + layout + overview-bar + history-sidebar + dialog + input-focus); noted status-detection dep on ipc-architecture thinned (events out only, raw firehose no longer crosses); noted status-detection в†” terminal-rendering shared-concern weakened (opposite sides of IPC); flagged 3 build-toolchain latent connections to promote (terminal-rendering, status-detection, persistence-layer); flagged new toolchain-meta-framework coupled-decision candidate (build-toolchain в†” electron-shell в†” ipc-architecture); identified build-toolchain as new critical-path blocker gating electron-shell decide-readiness. No merges/splits; no active conflicts"
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored build-toolchain вЂ” resolved all 6 triage questions into 8 locked leans: (1) flavour=electron-vite (defaults are features, escape hatch available); (2) TS project references with shared/ folder + @shared/* aliases in both tsconfig contexts; (3) shared/=plain folder, not workspace package вЂ” boundary enforced by ESLint no-restricted-imports; (4) ESLint=recommended-type-checked + import-order + no-restricted-imports + react-hooks (renderer-only); (5) Vitest=jsdom (renderer) + strategy (b) real-command spawn (main-process PTY lifecycle) + byte-fixtures-in-code (status detector); strategy (c) fake-shell fixture documented as upgrade path, cross-noted in status-detection.md; (6) E2E scope-broken to new e2e-testing node (not folded, not deferred вЂ” native-module ABI / ASAR-unpack / preload-path risk is real); (7) CI gate=pre-commit only (Husky + lint-staged: tsc --noEmit + ESLint staged + Vitest affected); (8) pre-public-release CI activation captured as release gate in electron-shell-packaging. Created new blocking node e2e-testing (raw-idea, Playwright Electron mode, windows-latest minimum matrix, minimal smoke scope). Promoted 3 build-toolchain shared-concerns to first-class (terminal-rendering, status-detection, persistence-layer). Added coupled-decision toolchain-meta-framework (build-toolchain в†” electron-shell-packaging в†” ipc-architecture) вЂ” effectively resolved by electron-vite. Added 4 e2e-testing connections (electron-shell dep, build-toolchain dep, pty-session-manager shared-concern, persistence-layer shared-concern). build-toolchain maturity raw-idea в†’ explored"
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored persistence-layer вЂ” resolved all 6 triage questions into 11 decide-ready leans. Workload bounds pinned down first (90d OR 500-row rolling window with pinned-exempt; simple name/path filter + date range, no FTS) вЂ” FTS5 does not earn native-module cost. Backend = JSON via write-file-atomic; SQLite rejected on build-pipeline-cost-vs-workload analysis. Durable-only persistence split (id/name/folderPath/model/createdAt/isPinned/pinOrder/layout persisted; live status, output, lastActivityAt, transient drag in-memory only) collapses write cadence to O(user-actions/day) вЂ” no debounce, no before-quit flush needed; every write commits synchronously. Storage location = LocalAppData (not Roaming) via app.setPath('userData', ...) before whenReady вЂ” machine-local matches product model. File layout = 2 files split by writer: sessions.json (app-only, holds sessions+layout+pins) and settings.json (human-editable). Migration = Zod discriminated union per version, migration IS the read pipeline (Umzug rejected as overkill; plain transformers rejected as unnecessary split from Zod-on-read). Repository shape = single Store facade over in-memory cache (per-entity repos rejected as YAGNI; direct fs calls rejected as unauditable). Corruption recovery = per-file policy (sessions: 3-snapshot rotation в†’ quarantine; settings: quarantine + defaults); asymmetry deliberate, fail-loud rejected. Cross-node: build-toolchain в†” persistence better-sqlite3 shared-concern closed as RESOLVED MOOT (retained with explicit closure note, not removed, to prevent future reopen without context); new coupled-decision connection with session-history-sidebar for rolling-window retention policy; status-detection в†” persistence recorded as explicit non-dependency. Maturity raw-idea в†’ explored. Coupled decisions (backend-choice, rolling-window-policy) effectively resolved but still need formal /architector:decide to lock"
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Coupled explore вЂ” session-overview-bar + terminal-rendering вЂ” on thumbnail-model. Resolved option (a) tile mechanism for MVP: coloured status tile + short name + pulsing border on waiting; no rendered terminal content. Options (b) text-snippet and (c) canvas-snapshot rejected on product grounds вЂ” miniature text in an 8-session bar is noise, not signal; diagnostic detail happens after opening a session full-screen. Upgrade gated on concrete use case (a) cannot satisfy, not preemptive. `serialize` addon confirmed mandatory in terminal-rendering from day one вЂ” primary justification scrollback-restore on session revival, secondary keeps option-(b) upgrade cheap. Consequence: terminal-rendering has no thumbnail responsibility for MVP; xterm.js not involved in tile rendering. Tile refresh cadence inherits 250вЂ“500ms coalesce from ipc-architecture backpressure lean. Updated coupled-decision and shared-concern entries in index with closure notes (retention pattern, not deletion). Both nodes remain raw-idea вЂ” other triage questions still open in each (overview-bar: tile width, stopped-session policy, animation intensity, a11y; terminal-rendering: renderer choice, font/ligatures, scrollback policy + size, addon set). Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored session-overview-bar (round 2, this-node focused) вЂ” resolved all four remaining open questions into decide-ready leans. (1) Stopped-session visibility = fade-to-sidebar with exit-reason-driven dwell: natural-0 = 5min, user-kill = 2min, crash-nonzero = indefinite + red until dismissed. Key insight: 'stopped' is not one state вЂ” exit cause drives UX, not elapsed time alone. (2) Attention animation = tiered escalation on calm baseline: Tier 1 (0вЂ“60s) subtle 2s pulse 2px border; Tier 2 (60s+) '!' badge + 1s pulse + 4px border; Tier 3 (5min+) opt-in OS-level notification via Electron Notification API. Thresholds configurable via settings.json, not hardcoded. (3) Tile width = fixed + truncate + tooltip + three size presets (compact / comfortable default / large); overflow count-based, not container-width. Dock-style expand rejected (conflicts with hover-preview + adds motion). (4) Keyboard/a11y = Ctrl+B focus + arrow nav (NOT in global Tab); aria-live politeв†’assertive mirroring visual tiers; icon glyphs (в–¶вЏёв—‹вљ ) as co-primary signal with colour, not fallback. Cross-node propagation: new shared-concern with pty-session-manager (exit-reason tracking вЂ” natural-0 / user-kill / crash-nonzero must be emitted on exit event); new dependency on electron-shell-packaging (Tier 3 Notification API surface with click-routing and opt-in respect); new shared-concern with persistence-layer (four settings.json v1 fields: overview.tileSize, overview.waitingTier2ThresholdMs=60000, overview.waitingTier3ThresholdMs=300000, overview.tier3NotificationsEnabled=false opt-in). All three target nodes mirror-noted. Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock (alongside round-1 thumbnail-model + refresh-cadence leans)."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored pty-session-manager вЂ” resolved all 8 suggested-reading questions plus 2 hidden concerns (env inheritance, user-interrupt mechanism) into decide-ready leans. (1) Restart = same-ID (keep UUID, reset PTY+scrollback) with durable restartCount + lastRestartAt added to sessions.json; new-ID rejected as breaking user mental model. (2) Process-tree kill = tree-kill npm for MVP (pure JS, no native surface); Windows Job Objects documented as named upgrade path with rebuild/ABI cost category matching better-sqlite3, trigger = zombie/file-lock issues in real use. (3) Restart state machine = explicit 'stopping' status gated by promise chain; tile greyed + spinner + no pulse; Kill/Restart disabled during stopping; IPC rejects with PTY_STOPPING error code; stopping is ephemeral (in-memory + status-change IPC event only, never persisted вЂ” schema has no stopping field by design, explicitly mirror-noted in ipc-architecture). (4) Unrestorable folder = greyed-out + rebind affordance; durable restoreError: 'folder-missing' | null on sessions.json; background scan on launch (non-blocking, self-heals on transient unmount); right-click Rebind/Remove in sidebar; Restart disabled while restoreError set. (5) Min Windows = Win10 1809+ (build 10.0.17763); ConPTY-only, winpty fallback explicitly disabled as conscious decision in node-pty config. (6) Model list = hybrid: settings.json.models[] defaults + 'OtherвЂ¦' free-text in dialog; spawn(model: string | null) raw, CLI validates. (7) Env inheritance = full inherit, no allowlist; central redactEnv() utility in shared/ applied at every serialize boundary (logger, crash handler, future support-bundle) вЂ” redacts ANTHROPIC_*, *_API_KEY, *_TOKEN, *_SECRET, AWS_*, GITHUB_TOKEN; env never persisted. (8) User interrupt = interruptSession(sessionId) IPC command writes literal '\\x03' byte to PTY (NOT process.kill SIGINT вЂ” POSIX signals do not map to ConPTY; inline code comment required to prevent 'correction'); exposed via right-click menu on tile + sidebar. Cross-node propagation: persistence-layer sessions.json v1 gains restartCount / lastRestartAt / restoreError, settings.json v1 gains models: string[] (5 v1 fields total); session-overview-bar tile renders for stopping (greyed+spinner) + folder-missing (greyed + в—‹ + tooltip); session-history-sidebar restart-identity same-ID confirmed, greyed row with Rebind/Remove; electron-shell-packaging minimumSystemVersion 10.0.17763 + winpty-off in node-pty config; new-session-dialog dropdown+Other UX + spawn signature contract; ipc-architecture new interruptSession command + PTY_STOPPING error + stopping-is-ephemeral clarification; build-toolchain tree-kill dep (pure JS) + Job Objects named upgrade path; input-focus-management disabled Kill/Restart during stopping + Rebind menu item. New shared-concern connection build-toolchain в†” pty-session-manager. Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored status-detection вЂ” resolved all 5 suggested-reading questions plus 3 hidden concerns (monotonic time / suspend-wake, post-exit output race, platform line endings) into 6 decide-ready leans. (1) ANSI parsing depth = dedicated ansi-parser (rung b, ~15KB pure JS) tracking exactly four signals per session: alt-buffer toggle, cursor visibility, bottom-line content, spinner-sequence subtractor. xterm.js headless Terminal (rung a) rejected as over-pay вЂ” named upgrade path for tool-use sub-states. strip-then-match (c) rejected for alt-buffer breakage. pure byte-cadence (d) rejected for inability to distinguish waiting from idle. (2) Waiting-detection trigger = idle-timeout always produces the transition; ANSI hint accelerates (fast path ~1s) but never prevents. detection.idleTimeoutMs default 9000 (8вЂ“10s range, not 3вЂ“5s, avoids inter-tool-call-pause false positives). Architectural property locked: graceful-degradation guarantee вЂ” format drift = latency regression, never correctness regression. Claude thinking silently still produces spinner/cursor movement; pure silence for N seconds = waiting OR stuck, both warrant attention, UI distinction not required for MVP. (3) Meaningful-output subtractor = combined (allow-list fast path + byte-delta fallback). Allow-list location: hard-coded defaults in spinnerPatterns.ts with version comment + user extension via settings.json.detection.spinnerPatterns[] (merged, not replaced). Hysteresis resolved implicitly by the subtractor вЂ” spinner bytes don't count as meaningful output, timer walks straight through pulses, no separate debounce layer needed. (4) Suspend/wake = process.hrtime.bigint() monotonic clock + Electron powerMonitor suspend/resume handlers; pause timers on suspend, reset from current moment on resume (suspend duration not carried over). hrtime alone rejected вЂ” keeps counting during suspend on most OSes. Accept-bug rejected вЂ” laptop use is primary. (5) Detector versioning = instance-field class (class StatusDetector { readonly version = 1 }); detectorVersion stamped on every classification log entry, runtime-inspectable, no file proliferation. Classification log = jsonl via winston with file rotation (per project-context mandate): { t, sessionId, from, to, reason, hint?, detectorVersion, byteSample? }. reason string-enum: idle-timeout-9000ms | meaningful-output-arrived | exit-event | error-pattern-matched | hint-accelerated. byteSample capture gated by settings.json.detection.logByteSamples (default false, opt-in matching tier3 notifications pattern). redactStream() rejected вЂ” false positives degrade debug signal, users who need bytes disable redaction anyway. detectorVersion EXPLICITLY EXCLUDED from IPC status-change envelope вЂ” design decision, travels in winston logs only; envelope stays { sessionId, status, timestamp }; mirror-note in ipc-architecture captures this to prevent future 'completeness' expansion. (6) Exit-freeze = hard deterministic (status в†’ stopped on exit event, one status-change event emitted, no further transitions regardless of subsequent bytes); post-exit bytes go to logger tagged 'post-exit-bytes' (subject to logByteSamples) but suppressed from status emitter. Platform line endings normalised at ingest (\\r\\n в†’ \\n) before parser sees them; all matchers stay platform-agnostic. Cross-node propagation: persistence-layer settings.json v1 gains 3 new fields (detection.idleTimeoutMs=9000, detection.spinnerPatterns[], detection.logByteSamples=false), bringing total v1 fields to 8; ipc-architecture mirror-note on deliberate envelope-leanness (exclude detectorVersion) + zero-coalesce reaffirmation; build-toolchain adds ansi-parser runtime dep (pure JS, no native); electron-shell-packaging notes powerMonitor consumer (main-process API surface dependency); e2e-testing gains one smoke scenario (status-transition wiring check against scripted fake-shell fixture, ~40s budget); pty-session-manager reaffirmed as freeze-trigger source (exit event + byte stream are detector's sole inputs). New shared-concern connections: status-detection в†” electron-shell-packaging (powerMonitor), status-detection в†” build-toolchain (ansi-parser), status-detection в†” e2e-testing (smoke fixture). Coupled backpressure-strategy decision effectively resolved (zero-coalesce confirmed for status-change events). Initial prompt-glyph allow-list and error-pattern list intentionally empty вЂ” populated by observation during build, not locked today. Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored layout-engine вЂ” resolved all 5 suggested-reading questions plus drag-to-swap hidden concern plus focus-view-mode question into 10 decide-ready leans plus 1 architectural invariant plus 1 explicit non-dependency invariant. (1) Library = CSS grid + react-resizable-panels; full layout engines (flexlayout-react, allotment) rejected as overkill for fixed 1/2/3/4-col topology; hand-rolled CSS grid stays viable as fallback without changing serialised shape. (2) Hidden-pane mount strategy = keep-mounted via visibility: hidden; unmount-and-reattach rejected (scrollback replay cost, ANSI state loss, WebGL context drops); restated lock with terminal-rendering. (3) Overflow = count-based spillover to overview-bar (already specified by session-overview-bar side). (4) Assignment = explicit placement + lossy re-slotting; bar is canonical source of truth, layout is viewport onto session collection; mode change is lossy (no per-mode placement memory); evicted sessions always findable in bar, re-placeable by drag. Per-mode state explosion rejected. (5) Durable state shape = `{ activeMode: '1col'|'2col'|'3col'|'4col', panes: (string|null)[], sizes: number[] }` stored in sessions.json; invariants panes.length === sizes.length === slotCountFor(activeMode); sizes sum to 1.0 within rounding tolerance; tree-of-splits generalisation rejected. (6) Focus = transient overlay via in-memory focusedSessionId; `'focus'` explicitly NOT a durable activeMode value; eliminates previousMode bookkeeping and the 'what mode was I in before' problem. App restart while focused lands on durable activeMode, not focus. (7) Drag semantics = pure swap (Aв†”B exchange panes, reversible, zero side-effect); evict-and-shuffle rejected (destructive to watched sessions); chain-shuffle rejected (unpredictable with 3+ panes); drag-from-bar onto occupied pane uses same swap mechanism (session X in, session B в†’ bar). (8) Mode-downgrade eviction = deterministic left-to-right truncation (newPanes = oldPanes.slice(0, slotCountFor(newMode))); MRU-preserving alternative rejected to preserve status-detection non-dependency. (9) Pane resize = sizes persist within mode + reset to equal distribution on mode change (consistent with lossy re-slotting); divider-drag is CSS-only preview (grid-template-columns updated per mousemove); xterm.resize() + pty.resize() commit once per affected pane on mouseup, inside resizePane() utility. Continuous-commit rejected (TUI redraw storms worse). (10) Empty pane UX = dashed-border placeholder drop zone with 'Drag a session here or click to pick from bar' affordance; collapse rejected because making activeMode a lie breaks user mental model; placeholder doubles as onboarding affordance. Architectural invariant: `resizePane()` is the ONLY caller of xterm.resize() / pty.resize() in the codebase (ESLint no-restricted-syntax rule on both call-sites or inline invariant comment + grep-based single-call-site test). Hotkey contract split into two explicit action classes: Ctrl+1/2/3/4 durable activeMode writes (persist across restart, trigger lossy re-slotting), Ctrl+F and double-click transient focusedSessionId toggles (in-memory only, cleared at restart); registry-shape implication is each hotkey entry carries class: 'durable' | 'transient' field. Cross-node propagation mirror-noted in 6 targets: persistence-layer (sessions.json v1 layout shape concretised with invariants), terminal-rendering (resizePane() single-caller constraint added as second joint concern), pty-session-manager (new shared-concern for pty.resize() single-caller), input-focus-management (hotkey class split explicit in registry, Ctrl+F namespace claimed by focus-overlay), session-overview-bar (framing reinforcement: bar canonical, layout viewport), status-detection (explicit non-dependency invariant). New connections: layout-engine в†” persistence-layer shared-concern (layout shape), layout-engine в†” terminal-rendering shared-concern (resizePane invariant), layout-engine в†” pty-session-manager shared-concern (resizePane invariant), layout-engine в†” input-focus-management shared-concern (hotkey class split), layout-engine в†” session-overview-bar shared-concern (bar-canonical framing), layout-engine в†” status-detection non-dependency (architectural invariant вЂ” NOT loose cross-reference; prevents incremental coupling drift via 'small improvement' PRs). Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored e2e-testing вЂ” resolved all 7 suggested-reading questions + 1 hidden concern (orphan subprocess teardown) into 7 decide-ready locked directions. (1) Test-data isolation = `TERMINUS_USERDATA` env var (app-specific prefix avoids CI collision), read via `app.setPath('userData', process.env.TERMINUS_USERDATA)` BEFORE whenReady (same hook pattern as LocalAppData default), tempdir located at `test-results/userdata-<runId>/` per run, cleanup-on-pass-only (`testInfo.status === 'passed'`) so failed-test dirs survive for post-mortem, disk growth delegated to CI artifact retention. (2) E2E umbrella flag = `TERMINUS_E2E=1` resolved once at startup as `isE2E` boolean, imported by any module that needs to branch; GATES suppress/disable: first-launch welcome/toasts/onboarding UI, `-webkit-app-region: drag` on titlebar (Playwright must click through), electron-updater, crash reporter, file logging (redirected to stderr); KEPT ACTIVE: tray icon (smoke tests quit-from-tray вЂ” tray brittleness under Playwright is a bug to fix not hide), powerMonitor handlers. (3) Teardown = layered IPC-first with OS-sweep escape hatch вЂ” afterEach calls `killAllSessions()` IPC (dogfoods tree-kill path from pty-session-manager), waits up to 15s, on timeout OS-level sweep kills any node-pty/conpty host processes whose parent = Electron PID, logs structured warning `E2E teardown escaped to OS sweep вЂ” sessionId: X, PID: Y, elapsed: Zms` so escape-hatch triggers never silently pass. 15s rationale covers normal ConPTY teardown with margin + keeps CI responsive. (4) Packaged-binary discovery = deterministic glob `dist/*.exe` вЂ” electron-builder configured with `artifactName=${productName}.${ext}` (unversioned); Playwright globs and asserts exactly one match, feeds to `electron.launch({ executablePath })`. No `latest.yml` sidecar read, no version interpolation, no package.json version lookup вЂ” all three rejected as drift sources. (5) Binary target = portable-unpacked output (dir, not installer) during the unsigned window вЂ” Windows Defender SmartScreen on unsigned installer is an automated-run blocker, not mere inconvenience; portable-unpacked skips SmartScreen entirely. (6) Fixture project layout = `e2e/` top-level sibling of `src/` (matches electron-vite's `src is app code, everything else is tooling` convention), own `playwright.config.ts`, own `tsconfig.json` with `references: [{ path: '../shared' }]` for `@shared/*` alias access, excluded from main Vitest glob (different runner) AND from Husky pre-commit (CI-only gate per build-toolchain's pre-commit policy). Playwright is a dev-only dep. (7) Flakiness = `retries: 1` globally, no flake-rate monitoring infra today (MVP smoke is 5 tests on windows-latest only), quarantine shape when needed = `.fixme()` with linked issue reference so quarantined tests show up in grep. Boot-time budget = 5 minutes total on windows-latest (5 smoke Г— ~30s + cold-start + ~40s status-wiring в‰€ within budget); new smoke tests must justify themselves, most verification belongs in build-toolchain Vitest integration tier. Three named future actions pinned to explicit triggers (not vague reminders): (a) when electron-shell-packaging activates code signing в†’ switch e2e binary target from portable-unpacked to signed installer, verify SmartScreen no longer blocks electron.launch(); (b) when smoke suite grows to 15+ tests OR moves to per-PR execution в†’ activate flake-rate monitoring policy with retry-rate observability + quarantine-if->5%-over-rolling-week rule; (c) at first-public-release tag time в†’ decide release-tag gate form (GitHub branch-protection rule on tag pattern vs convention, depends on contributor model at that moment). Cross-node propagation: new shared-concern connection e2e-testing в†” ipc-architecture (`killAllSessions()` IPC command joins the contract); strengthened pty-session-manager в†” e2e-testing shared-concern with `killAllSessions()` IPC surface requirement; new shared-concern connection electron-shell-packaging в†” e2e-testing capturing the two day-one main-process hooks (`TERMINUS_USERDATA` path override + `isE2E` boolean gating 5 subsystems). Persistence-layer shared-concern unchanged (userData path resolution already covered). Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored terminal-rendering (this-node focused, follow-up to 2026-04-19 coupled session with session-overview-bar) вЂ” resolved all 6 Suggested Reading questions plus 3 hidden concerns (copy/paste Ctrl+C semantics, OSC 52 clipboard handling, DPI change handling) into 8 decide-ready leans. (1) Renderer = canvas default; `rendering.webglEnabled: boolean` (default false) as settings-gated opt-in. Rationale: Claude Code output profile (coloured text, spinners, occasional ANSI redraws) does not stress canvas; WebGL GL-context fragility on RDP, Parallels, and some integrated drivers is a real Windows-first risk. Hidden-pane invariant (visibility: hidden) remains load-bearing regardless of renderer choice. (2) Scrollback-across-restart = divider marker. On each same-ID restart, terminal.write() injects `\\r\\n\\x1b[2m--- restarted HH:MM (Г—N) ---\\x1b[0m\\r\\n` where HH:MM is local timestamp and N is the durable restartCount from pty-session-manager. restartCount is cumulative across app quit/reopen by design (matches same-ID identity semantic; lifetime-vs-session split considered and declined). Dim ANSI styling prevents divider from contaminating grep/search. (a) clear rejected (destroys debugging context), (b) preserve-only rejected (blurs restart boundary). Restore-on-revive via serialize addon composes: restore buffer, inject divider, begin new stream. (3) Font = Cascadia Mono stack + ligatures off. `rendering.fontFamily` default 'Cascadia Mono, Consolas, \\'Courier New\\', monospace' (Cascadia = Win11's shipped terminal font designed for alignment; Consolas = Win10 fallback); `rendering.fontLigatures` default false. Rationale: Claude Code uses box-drawing characters for permission dialogs and tool output framing; ligature fonts mis-measure against box-drawing вЂ” real frequent cost, not hypothetical. (4) Scrollback size = `rendering.scrollbackLines` default 5000, clamp [1000, 100000]. 10000-default rejected as pre-paying RAM for users who rarely scroll far. serialize addon implementation invariant: snapshot filled lines only, not allocated buffer вЂ” high settings do NOT linearly increase snapshot cost. (5) Mandatory addon set = `serialize, fit, unicode11, web-links, search` вЂ” all pure JS, no native surface, no electron-rebuild or ASAR-unpack concern. search bound to Ctrl+Shift+F (Ctrl+F namespace claimed by focus-overlay per layout-engine lock). fit addon provides both `fit.proposeDimensions()` (read-only) and `fit.fit()` (gated; see #6). (6) Extended `resizePane()` single-caller invariant: now covers three call-sites вЂ” `xterm.resize()`, `pty.resize()`, AND `fit.fit()`. `fit.proposeDimensions()` stays free. Single ESLint no-restricted-syntax rule (or inline invariant comment + grep test) gates all three. Violation symptom: xterm visual extent drifts from PTY column count OR container dimensions drift from computed cols/rows вЂ” wrap artefacts, TUI corruption, post-DPI-change blurry text. (7) DPI change handling = renderer-side `matchMedia` + 100ms trailing debounce в†’ `resizePane(sessionId)`. No IPC routing through main-side `screen-display-metrics-changed` (extra hop for no benefit). WebGL-path caveat: when `rendering.webglEnabled === true`, verify GL context validity (`gl.isContextLost()`) before fit вЂ” WebGL context can go stale after devicePixelRatio change on some drivers; canvas path skips check. (8) Key routing: Ctrl+C = PTY-passthrough (NEVER app-level accelerator; xterm passes to PTY natively when terminal focused; `interruptSession()` IPC handles unfocused/menu case via `pty.write('\\x03')` вЂ” complementary paths, same byte). Ctrl+V = Electron `webContents.on('before-input-event')` intercepts, forwards to `terminal.paste()` when focused pane is terminal; non-terminal contexts keep Electron default. OSC 52 (programmatic clipboard writes) = disabled deliberately, explicitly documented as decision not default omission; Claude Code has no legitimate need for programmatic clipboard writes; revisit trigger = concrete user need (e.g. SSH-through-Terminus), not speculative opt-in. OSC 8 (hyperlink escape sequences) = stays enabled; display-only, zero security surface, complementary to web-links addon's URL regex. Important implication: Ctrl+C never copies вЂ” copy-from-selection mechanism deferred to input-focus-management's next explore, three non-mutually-exclusive candidates named (Ctrl+Shift+C / right-click context menu / copyOnSelect: true at xterm instantiation). Cross-node propagation: persistence-layer gains 4 new `settings.json` v1 fields (rendering.webglEnabled, .fontFamily, .fontLigatures, .scrollbackLines) вЂ” brings total from 8 в†’ 12, Zod schema day-one; layout-engine `resizePane()` invariant extended to `fit.fit()` (third gated call-site); input-focus-management gains two invariants (Ctrl+C not-a-global-accelerator, Ctrl+V before-input-event routing) plus parked copy-from-selection question with three named candidates; pty-session-manager shared-concern strengthened (interruptSession + Ctrl+C-passthrough complementarity confirmed; restartCount sources divider-marker text). Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored input-focus-management вЂ” resolved all 6 suggested-reading questions plus 2 hidden concerns (a11y keyboard-only nav, focus-trap modals) plus 3 gotchas (Ctrl+W convention, before-input-event-vs-menu-accelerator double-fire, Tab-vs-terminal-Tab) plus the inherited parked question from terminal-rendering (copy-from-selection) into 11 decide-ready leans across three clusters. CLUSTER 1 вЂ” DISPATCH: (1) Three-layer dispatch = `before-input-event` (primary, main-process, central hotkeys.ts registry, context-keyed routing) + `attachCustomKeyEventHandler` (per-terminal PTY passthrough) + context menus (discoverability surface); menu-bar accelerators REJECTED (frameless titlebar makes them invisible magic); one-owner-per-key invariant eliminates double-fire architecturally since menu-bar accelerators are not used. (2) Hand-rolled matcher = central hotkeys.ts lookup table (~40 LoC, zero runtime dep), shape { key, context: 'terminal'|'sidebar'|'dialog'|'global', action, description }; description field day-one for future keybindings-help overlay (matches detectorVersion-before-consumer pattern from status-detection); tinykeys named as upgrade path if chords ever land. Chord support NOT in MVP. (3) currentFocusContext delivery = renderer pushes 'focus-context-changed' IPC event on focus/blur; main holds latest value in module-level variable; zero-coalesce backpressure (same rationale as status-change вЂ” user-visible dispatch correctness). Payload = { context, sessionId?: string } with sessionId ABSENT (not null, not undefined-but-keyed) for non-terminal contexts; implementer MUST guard on context === 'terminal' before reading sessionId. One-way event: renderer в†’ main only. CLUSTER 2 вЂ” ALLOW-LIST: (4) 15-entry allow-list locked (10 inherited + 5 new). (5) Copy-from-selection = Ctrl+Shift+C (handler reads terminal.getSelection() в†’ clipboard) + right-click 'Copy' context menu; copyOnSelect REJECTED for MVP вЂ” no rendering.copyOnSelect settings field. (6) Pane navigation = Ctrl+Tab (next, wraps) / Ctrl+Shift+Tab (prev, wraps); widespread VSCode/browser muscle memory; transient class (same as Ctrl+F / double-click). Ctrl+` rejected (shell char collision), Ctrl+Shift+arrows rejected (3-key awkward). (7) Ctrl+W = swallow via before-input-event + toast 'Did you mean Ctrl+Shift+K?' for first 3 occurrences (in-memory count, not persisted вЂ” 3 extra toasts after reinstall not worth a schema field), thereafter silent no-op; Ctrl+Shift+W = alias of Ctrl+Shift+K (both call killFocusedSession(), MUST NOT split into two handlers; single action-registry entry is source of truth; disabled-during-stopping applies to both aliases identically). CLUSTER 3 вЂ” FOCUS & A11Y: (8) Focus visual = 2вЂ“3px accent border on focused pane + xterm native cursor styling (solid/blink focused, hollow/static unfocused); three orthogonal border states compose cleanly (dashed-empty / subtle-unfocused / accent-focused); cross-layer composition with greyed-stopping and restoreError-в—‹ chrome is clean, not conflicting. (9) Tab-order = sidebar в†’ overview-bar в†’ toolbar в†’ dialog (if open); lists use arrow keys internally; terminal panes `tabindex=-1` вЂ” REMOVED from DOM Tab traversal entirely; focus via click or Ctrl+Tab only. Elegant resolution to 'Tab inside terminal must reach PTY' gotcha вЂ” no dispatcher special-case needed, because Tab is never routed to a pane via keyboard traversal. (10) Focus-trap = focus-trap npm library (~8KB, pure JS; handles disabled-element-mid-cycle / dynamic-DOM / inert-ancestor edge cases); hand-rolled rejected on a11y-correctness grounds. New Session Dialog is primary modal consumer; focus-trap activates on mount with returnFocusOnDeactivate=true (Esc returns focus to previously focused element); 'modal open' context flag propagates to every terminal's attachCustomKeyEventHandler вЂ” suppresses PTY routing while modal active. (11) IME composition = compositionstart/end dispatcher flag, isComposing guard in before-input-event; xterm handles terminal-side IME internally. Implementation lock, not design choice. DELIBERATE NO-OPS: (a) no new settings.json fields from this explore (ctrlWToastCount in-memory, copyOnSelect rejected вЂ” settings total stays at 12); (b) rebindable-hotkeys deferred (no hotkeys.userOverrides schema; hotkeys.ts in code is day-one source; rebinding UI if ever built layers over the same table without schema change). Cross-node propagation mirror-noted in 8 targets: pty-session-manager (Ctrl+Shift+K/W alias pair вЂ” must not split handlers, disabled-during-stopping applies to both); terminal-rendering (parked copy-from-selection resolved to Ctrl+Shift+C + right-click; no copyOnSelect; modal-open flag gates PTY routing); layout-engine (accent-border orthogonality + Ctrl+Tab/Ctrl+Shift+Tab transient class + tabindex=-1 on terminal panes); new-session-dialog (focus-trap contract with returnFocusOnDeactivate + modal-open flag); build-toolchain (focus-trap dep ~8KB pure JS, tinykeys named upgrade path); ipc-architecture (new 'focus-context-changed' event with exact payload shape + sessionId absence invariant + zero-coalesce + one-way direction); persistence-layer (deliberate no-op on fields вЂ” retained in connections to prevent reopen without context); electron-shell-packaging (before-input-event dispatch site confirmed, no new Electron API; globalShortcut and menu-bar accelerators explicitly NOT used). New connection edges added: input-focus-management в†” pty-session-manager shared-concern (alias handler constraint); ipc-architecture в†’ input-focus-management dependency (focus-context-changed event); build-toolchain в†” input-focus-management shared-concern (focus-trap dep); persistence-layer в†” input-focus-management shared-concern (deliberate no-op retention note). Strengthened: input-focus-management в†’ new-session-dialog dependency (focus-trap contract); input-focus-management в†” terminal-rendering shared-concern (parked resolved); layout-engine в†” input-focus-management shared-concern (Ctrl+Tab class, accent-border layers, tabindex=-1). Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock. /architector:map recommended next вЂ” board shifted significantly (now 10 of 13 nodes explored, last map was 9 sessions ago)."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored new-session-dialog вЂ” resolved all 5 suggested-reading questions (model dropdown already resolved via pty-session-manager mirror-note) + 2 hidden concerns (same-folder simultaneous sessions, name auto-fill) + 3 gotchas (recent-paths privacy already covered by persistence-layer LocalAppData lock; keyboard-first flow; command-field shell-operator risk) into 14 decide-ready leans across three clusters. CLUSTER 1 вЂ” DIALOG SHAPE & ENTRY POINTS: (1) Modal full-stop (composes with focus-trap + returnFocusOnDeactivate + modal-open flag locked in input-focus-management; inline dissolves those locks for marginal benefit). (2) Four entry points all lead to modal with prefill variation: (a) Ctrl+T empty, (b) + toolbar button empty, (c) Duplicate context menu with source folder + name-suffixed ' (N+1)' + source model, (d) toolbar Recent-paths dropdown with last-used params. PREFILL NOT BYPASS вЂ” rationale: bypass would create a second error-handling path for folder-disappeared (toast vs dialog-field error); one-extra-Enter keystroke buys unified error-handling + consistent focus-trap lifecycle. (3) Unified error surface = field-level in dialog across all entry points, NEVER toast-only path; consistent with warn-don't-block Ctrl+W principle. (4) Unified focus lifecycle = focus-trap activates on mount regardless of entry point; returnFocusOnDeactivate returns focus to previously-focused element. CLUSTER 2 вЂ” FIELD BEHAVIOUR & VALIDATION: (5) Name-field dirty flag вЂ” initial value = folder basename; isDirty set to true on first user keystroke; folder changes mid-dialog refresh name only if !isDirty. Duplicate (c) sets isDirty=true at mount so ' (N)' suffix sticks even if user tweaks folder after. (6) Duplicate-name suffix auto-advance on collision вЂ” iterate sessions.filter(s => s.folderPath === sourcePath).map(s => s.name), find max existing ' (N)' suffix, use N+1. 'project-x' + 'project-x (2)' в†’ new = 'project-x (3)'. One-keystroke-to-launch discipline preserved. (7) Folder validation on submit = fs.existsSync(path) && fs.statSync(path).isDirectory(); field-level errors 'Folder not found' / 'Path is a file, not a folder'. Windows chdir-permission edge case lets PTY fail at spawn (CLI-validates idiom; matches model-validation-is-CLI-job locked in pty-session-manager). (8) Same-folder simultaneous sessions = WARN, NOT BLOCK. Detection: zero-cost query against pty-session-manager's in-memory sessions map (runs on dialog open + folder-field change). UX: yellow banner 'A session is already running in this folder: [name]' + primary 'Launch anyway' (enabled) + secondary 'Focus existing session' (closes dialog, calls new focusSession IPC). Preserves legitimate multi-session workflows (claude + bash in parallel). (a) Block rejected (too restrictive); (c) Ignore rejected (silent .git/index.lock races are worse UX than a banner). (9) Command field VISIBLE in MVP (not hidden-Advanced, not out-of-scope) вЂ” pre-filled from new settings.json.defaultCommand (default 'claude'); editable per-session; raw to spawn(). Product-positioning rationale: Terminus is general-purpose PTY manager whose canonical command is claude per project-context.md; one field isn't clutter, it makes dialog honest. New 13th settings.json v1 field: defaultCommand: string. Brings settings total 12 в†’ 13. (10) Shell-operator rejection on command field вЂ” &&/||/|/;/>/>>/</backticks/$()/newlines produce field-level error 'Shell operators are not supported. Use a plain command with arguments.' Validation on blur + on launch. Rationale: Terminus spawns via node-pty directly NOT via shell; shell operators would be passed as literal argv tokens and silently misbehave. (11) argv split = naive command.trim().split(/\\s+/) inside pty-session-manager.spawn(); no shell interpretation. KNOWN LIMITATION: quoted-arg spaces not preserved (claude --system 'You are helpful' splits into 5 tokens). MVP-acceptable for power-user surface. Named upgrade path: string-argv npm (~1KB pure JS) drop-in replacement inside spawn() if quoted-arg support becomes concrete need. CLUSTER 3 вЂ” RECENT-PATHS UX: (12) Data model = DERIVED from sessions.json, not stored separately. Implementation: store.sessions.getRecentPaths(limit: number): string[] = distinct(sessions.map(s => s.folderPath)).sort(by MAX(s.lastRestartAt ?? 0, s.createdAt) desc).slice(0, limit) [sort key patched 2026-04-26 — audit fix; lastActivityAt stays ephemeral]. ZERO new persistence fields. Auto-syncs with 90d/500-row retention (pinned-exempt) вЂ” paths age out when sessions age out, no separate eviction. (ii) separate settings.recentPaths list rejected (duplicates sessions.json data). (13) Ordering = MRU top 10. Frecency rejected (complexity + surprise when high-frequency path outranks yesterday-morning path). Limit 10 matches standard 'Open Recent' convention (5 sparse; 20+ noise). (14) UI surfaces = (О±) in-dialog folder-field dropdown (top-10 MRU paths shown when field focused; arrow keys navigate; Enter selects fills path+name+model, collapses list) + (ОІ) toolbar dropdown (entry point (d), already committed; opens dialog prefilled) вЂ” both call same getRecentPaths(10) function; (Оі) tray 'Recent' submenu DEFERRED to v0.2 with explicit named-upgrade trigger 'Activate when tray discoverability becomes a real friction point.' Keyboard flow: Ctrl+T в†’ name field в†’ Shift+Tab в†’ folder field в†’ в†“ в†’ arrows в†’ Enter в†’ Tab в†’ Enter (launch). DELIBERATE NO-OPS: (a) no settings.recentPaths field (derived); (b) no string-argv dep today (upgrade path named, naive split MVP-sufficient); (c) no shell-syntax parser вЂ” product-level invariant, not a deferred capability (Terminus never spawns via shell). Cross-node propagation mirror-noted in 8 targets: persistence-layer (defaultCommand 13th field + recentPaths-is-derived no-op), pty-session-manager (spawn argv-split contract + trust-validated-input + quoted-arg limitation), input-focus-management (error-surface discipline + Duplicate context menu across tiles+rows), session-overview-bar (tile Duplicate menu item; Duplicate on folder-missing still enabled per let-the-dialog-validate), session-history-sidebar (row Duplicate menu item; recent-paths derives from this history; pinned-exempt consistency), ipc-architecture (new focusSession request/response + structured IpcError with SESSION_NOT_FOUND code + renderer-handles-silent-dismiss discipline), electron-shell-packaging (tray Recent submenu v0.2 upgrade path with explicit trigger), build-toolchain (string-argv named upgrade path + shell-syntax NOT an upgrade path). New connection edges: new-session-dialog в†’ ipc-architecture dependency (focusSession IPC); new-session-dialog в†” session-overview-bar shared-concern (Duplicate menu); new-session-dialog в†” session-history-sidebar shared-concern (Duplicate menu + recent-paths derivation); new-session-dialog в†” electron-shell-packaging shared-concern (tray Recent v0.2); new-session-dialog в†” build-toolchain shared-concern (string-argv upgrade path). Strengthened: pty-session-manager в†’ new-session-dialog dependency (argv-split contract); persistence-layer в†’ new-session-dialog dependency (defaultCommand + derived recentPaths). Maturity raw-idea в†’ explored. Awaits formal /architector:decide to lock. /architector:map urgently recommended вЂ” 11 of 13 nodes now explored; board has shifted dramatically (11 sessions since last map; only session-history-sidebar remains raw)."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "map",
+            "summary":  "Full-graph re-map after 9 explore sessions since last map (2026-04-19 post-ipc). Surfaced five natural shared-concern clusters: (A) resize-orchestration triangle (layout-engine + terminal-rendering + pty-session-manager around resizePane() single-caller invariant on 3 gated call-sites вЂ” xterm.resize + pty.resize + fit.fit); (B) PTY lifecycle + inference pair co-located in MAIN (pty-session-manager + status-detection вЂ” byte firehose never crosses IPC); (C) session-representation duo with three shared-component opportunities (session-overview-bar + session-history-sidebar вЂ” <SessionRow>/<SessionTile>, <SessionContextMenu>, getRecentPaths); (D) focus+modal trio (input-focus-management + new-session-dialog + electron-shell-packaging around focus-trap + modal-open flag + before-input-event); (E) persistence fan-out to 7 consumer nodes (settings.json v1 grown to 13 fields). Process-boundary grouping refreshed вЂ” IPC surface roughly doubled since its own explore (interruptSession, killAllSessions, focusSession, focus-context-changed, PTY_STOPPING error all added; status-change envelope strengthened with detectorVersion-deliberately-excluded). All four coupled-decision groups (thumbnail-model, backpressure-strategy, security-posture, toolchain-meta-framework, rolling-window-retention) EFFECTIVELY RESOLVED вЂ” awaiting formal /architector:decide stamps. Identified 9 load-bearing cross-cutting invariants (resizePane single-caller, layout-engine вЉҐ status-detection non-dep, Ctrl+C complementarity, IpcError envelope discipline, UI error-surface discipline, modal-open context flag, Ctrl+Shift+K/W alias discipline, action-registry pattern, derived-over-stored). NO merges recommended; NO splits recommended; NO conflicts detected. Critical-path root = build-toolchain (zero deps); should be first /decide target. Key shifts since last map documented: IPC doubled, settings.json grew 8в†’13, resize triangle crystallised, context-menu convergence (3 surfaces), error-surface discipline emerged as app-wide principle, derived-over-stored first instance (recentPaths). Suggested decide order: build-toolchain в†’ electron-shell-packaging в†’ ipc-architecture в†’ { persistence-layer в€Ґ pty-session-manager } в†’ { terminal-rendering в€Ґ status-detection в€Ґ layout-engine } в†’ remainder. No connection-data updates required вЂ” all clusters and invariants already captured in existing edges from recent explores. Map-session logged only."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "explore",
+            "summary":  "Explored session-history-sidebar вЂ” resolved all remaining open questions (delete-vs-archive, search backend, pin-ordering, date-grouping edge cases, collapse behaviour, and one new question on sidebar.collapsed persistence) into 16 decide-ready leans across three clusters + one flagged open cross-node question. CLUSTER 1 вЂ” DELETE/UNDO: (1) 'Remove session' = hard-delete from sessions.json + 5s undo toast + single-slot in-memory stash; (2) undo restores at original sort position based on captured lastActivityAt (date-group flip acceptable if 5s window crosses boundary); (3) second Remove within window forfeits first undo (predictable single-slot, no multi-undo complexity); (4) no confirmation for pinned sessions (undo IS the warning, warn-don't-block lineage with Ctrl+W and duplicate-folder-banner); (5) NO 'Archive' action вЂ” three-state model rejected; stopped-in-sidebar serves as recoverable state; pin handles sort-to-top intent; (6) undoStash IN-MEMORY only, not persisted (deliberate no-op); app-quit during window = permanent; (7) retention-window eviction (90d/500) is hard-delete without undo toast (auto-eviction handled by 3-snapshot rotation disaster-recovery). CLUSTER 2 вЂ” SEARCH: (8) case-insensitive substring over name+folderPath (~20 LoC, zero runtime dep, predictable вЂ” 'why does this match' never ambiguous); (9) visible input at top of sidebar panel (no new hotkey вЂ” Ctrl+Shift+F and Ctrl+F namespaces stay unpolluted; visible-input-over-new-hotkey is correct trade-off for v0.4); (10) fuse.js (~15KB) named as upgrade path if typo-pain reported. CLUSTER 3 вЂ” ORDERING/PINNING/GROUPING/COLLAPSE: (11) pin-order = manual drag-to-reorder within pinned region using EXISTING pinOrder: number schema field (persistence-layer pre-sized for this); new pins append (max+1); unpinned strictly lastActivityAt-sorted and NOT draggable; (12) click/Enter on active = focus pane; click/Enter on stopped = restart in same folder (same-ID); click/Enter on folder-missing = read-only inspect with Rebind primary CTA вЂ” SAME AS overview-bar tile click (one mental model across both session-representation surfaces); (13) right-click context menu composes Restart/Reveal(disabled-if-folder-missing)/Rebind(folder-missing-only)/Duplicate/Remove; (14) date grouping = SLIDING 7-day window (Today/Yesterday/This Week 2вЂ“7 days/Earlier 8+ days); local-time compute from UTC-stored timestamps; midnight-flip acceptable, matches OS file-browser convention; (15) collapse-to-icon-only = button toggle (double-arrow glyph) at top of sidebar; ~40px width collapsed; status glyph only (в–¶вЏёв—‹вљ ); hover tooltip = name + lastActivityAt + model; search input hidden when collapsed; keyboard nav preserved; when expanded via keyboard shortcut, auto-focus search input on restore; drag-to-minimum-width named as upgrade path (button sufficient for daily use); (16) sidebar collapsed state EPHEMERAL (defaults to expanded each launch); NO 14th settings.json field вЂ” consistent with no-speculative-fields discipline (ctrlWToastCount, recentPaths, copyOnSelect, rendering.copyOnSelect all stayed out by same rule). OPEN CROSS-NODE QUESTION (flagged, deferred to joint /decide): drag-from-sidebar-row в†’ layout-pane unspecified вЂ” extends layout-engine's drag-semantics surface; two options (extend to accept sidebar-row as drag source vs no sidebarв†’pane drag); lean = defer to (ii) no-drag for MVP since click-to-restart covers common case, drag is power-user polish; must be resolved jointly. Cross-node propagation mirror-noted in 8 targets: persistence-layer (deliberate no-op on undoStash + sidebar.collapsed; pinOrder field used as designed; settings total stays 13); pty-session-manager (no new IPC; click-to-restart via existing restartSession; Remove via existing delete Store-facade path + renderer-side undoStash wrapper); session-overview-bar (click-semantics consistency confirmation; <SessionContextMenu> + <SessionRow>/<SessionTile> shared-component convergence across 3 surfaces вЂ” tile/row/pane); new-session-dialog (Removed sessions do NOT contribute to Recent by design; undo restores Recent contribution; retention-window eviction also drops silently; pinned-exempt consistency); layout-engine (open cross-node question flagged for drag-from-sidebar вЂ” joint /decide required); input-focus-management (sidebar is CONSUMER of Tab-order contract; no new hotkey; click/Enter primary-action matches overview-bar); build-toolchain (fuse.js named upgrade path, NOT MVP dep); ipc-architecture (no new surface вЂ” explicit confirmation edge). New connection edges: session-history-sidebar в†” new-session-dialog shared-concern (Duplicate menu + recent-paths derivation behaviour); session-history-sidebar в†” build-toolchain shared-concern (fuse.js upgrade path); session-history-sidebar в†” input-focus-management shared-concern (no-new-hotkey + Tab-order consumer); session-history-sidebar в†” ipc-architecture non-contribution (explicit closure edge); session-history-sidebar в†” layout-engine open-question (drag-from-sidebar-to-pane вЂ” joint /decide). Strengthened: session-history-sidebar в†’ persistence-layer dependency (pinOrder usage + deliberate no-op on undoStash/sidebar.collapsed); session-history-sidebar в†” session-overview-bar shared-concern (click-semantics consistency + <SessionContextMenu> convergence). Maturity raw-idea в†’ explored. With this, ALL 13 NODES ARE NOW EXPLORED. Awaits formal /architector:decide sweeps starting at build-toolchain (dependency root per /architector:map analysis)."
+        },
+        {
+            "date":  "2026-04-19",
+            "skill":  "map",
+            "summary":  "Full-graph refresh after session-history-sidebar's explore closed the last raw-idea. Board state: ALL 13 NODES EXPLORED; zero raw-ideas, zero conflicts, zero unresolved coupled decisions, one open cross-node question logged (session-history-sidebar в†” layout-engine: drag-from-sidebar-row в†’ layout-pane; deferred to joint /decide; lean = defer to no-drag for MVP per click-to-restart covering common case). NO new connection edges identified in this pass вЂ” all clusters and invariants from recent explores are already captured in the graph. Dependency graph shape unchanged from previous map (build-toolchain = root; electron-shell-packaging в†’ ipc-architecture в†’ { persistence-layer в€Ґ pty-session-manager } в†’ { terminal-rendering в€Ґ status-detection в€Ґ layout-engine } в†’ { overview-bar в€Ґ input-focus-management в€Ґ new-session-dialog } в†’ session-history-sidebar). Process-boundary grouping unchanged. IPC surface unchanged since its own explore (session-history-sidebar claimed zero new surface вЂ” explicitly logged as non-contribution edge). Coupled decisions all still effectively resolved (thumbnail-model, backpressure-strategy, security-posture, toolchain-meta-framework, rolling-window-retention). Nine load-bearing cross-cutting invariants unchanged вЂ” no new invariants introduced this round (session-history-sidebar's explore was CONSOLIDATION, not expansion: consumed existing invariants warn-don't-block / no-speculative-settings-fields / derived-over-stored / single-click-primary-action rather than introducing new ones). Five shared-concern clusters from previous map unchanged except for one CRYSTALLISATION: cluster C (session-representation) now has <SessionContextMenu> sharing across 3 concrete surfaces (overview-bar tile + sidebar row + terminal pane right-click) instead of 2 вЂ” strongest component-sharing signal in the project; also one mental model for click semantics locked across tile and row (activeв†’focus, stoppedв†’restart, folder-missingв†’read-only-inspect). No merges recommended (overview-bar + sidebar considered again, rejected вЂ” distinct UX roles justify separate nodes even with stronger component-sharing evidence). No splits recommended. KEY SHIFTS since last map (3 sessions ago): (1) final raw-idea closed; (2) <SessionContextMenu> 3-surface convergence confirmed; (3) 'derived-over-stored' pattern repeats (undoStash + sidebar.collapsed both rejected as persistent, joining recentPaths вЂ” emerging discipline); (4) settings.json v1 held at 13 fields (session-history-sidebar contributed zero, validating no-speculative-fields under pressure вЂ” sidebar.collapsed was a legitimate candidate that could have gone either way, project pattern won); (5) new 'open-question' connection type introduced for session-history-sidebar в†” layout-engine drag question (schema-evolution flag logged, lean = add to allowed types if cheap vs reclassify as shared-concern; will resolve organically when drag question settles); (6) IPC surface unchanged вЂ” strong signal contract stabilised; (7) click-semantics unification across tile + row documented. SUGGESTED NEXT ACTIONS: board is decision-ready; no more exploration needed. /architector:decide sweeps in dependency order starting with build-toolchain (zero upstream). The open drag-from-sidebar question is most naturally resolved during layout-engine's or session-history-sidebar's decide session вЂ” either works, both nodes must agree on same answer. No connection-data changes from this map pass."
+        },
+        {
+            "date":  "2026-04-20",
+            "skill":  "audit",
+            "summary":  "/architector:audit full review вЂ” stage MID (100% explored, 0% decided, ready for decide sweeps). Zero critical findings. Four warnings: (1) error-handling strategy dispersed across 4+ nodes with no explicit owner; (2) accessibility beyond keyboard/focus is thin (ARIA roles/screen-reader semantics not covered); (3) theme / colour token ownership unclaimed (accent colour, dim ANSI, yellow banner, greyed-out chrome, pulsing border referenced across multiple nodes without owner); (4) settings.json v1 schema coherence check recommended at persistence-layer's decide pass. Two minor suggestions: i18n not covered (acceptable for personal-scope dev tool), screen-reader explicit scope-out recommended in input-focus-management's decide. Reversal risk check skipped (0 decided). Decision consistency check skipped (0 decided). No scope issues, no missing essentials, no contradictions. TOP 3 ACTIONS: (1) claim ownership of cross-cutting error-handling strategy in ipc-architecture before its decide (natural home вЂ” IpcError envelope already there); (2) resolve drag-from-sidebar open-question during layout-engine or session-history-sidebar decide; (3) settings.json v1 schema coherence pass during persistence-layer decide. Clean audit overall вЂ” architecture space is coherent and decision-ready."
+        },
+        {
+            "date":  "2026-04-20",
+            "skill":  "explore",
+            "summary":  "Explored ipc-architecture (focused: error-handling ownership, per audit recommendation) вЂ” consolidated error-handling discipline dispersed across 5+ nodes into a single owned strategy section on this node. CLUSTER 1 вЂ” CATALOGUE + NAMING: (1) naming convention = SCREAMING_SNAKE_CASE + domain prefixes (PTY_/SESSION_/FOLDER_/STORAGE_/DIALOG_/APP_), codes are contract (renames = breaking change), message field NOT stable (free to tweak, future i18n target), additions via shared/ipc-errors.ts string-literal-union with TypeScript exhaustiveness check; (2) full v1 catalogue: 9 codes вЂ” PTY_NOT_FOUND, PTY_STOPPING, PTY_SPAWN_FAILED (new), FOLDER_MISSING, SESSION_NOT_FOUND, STORAGE_CORRUPTED, STORAGE_WRITE_FAILED (new), APP_VERSION_MISMATCH, APP_MALFORMED_PAYLOAD; (3) folder-picker cancellation modelled as discriminated response variant { cancelled: true } вЂ” NOT an IpcError; cancellation is valid user intent. CLUSTER 2 вЂ” CONSUMPTION + INVARIANT: (4) consumption matrix centralised in ipc-architecture (consumer nodes link, do NOT duplicate surface rules) mapping each code to renderer surface (toast / silent-discard / silent-dismiss / field-error / modal / banner); (5) WARN-DON'T-BLOCK architectural invariant lifted to explicit ownership here with exactly two carve-outs (STORAGE_CORRUPTED в†’ startup modal; STORAGE_WRITE_FAILED в†’ persistent banner) вЂ” all other codes default to warn-don't-block. Canonical instances explicitly listed: Ctrl+W toast, duplicate-folder banner, Remove-undo toast, PTY_STOPPING silent discard, SESSION_NOT_FOUND silent dismiss. CLUSTER 3 вЂ” ORTHOGONAL (non-IPC) SURFACES: (6) mainErrorHandler.ts registered once BEFORE whenReady, three-mode gated via existing isDev + isE2E flags вЂ” prod=orderly shutdown (killAllSessions(3000) в†’ Store.flush в†’ tray destroy в†’ Relaunch/Quit dialog в†’ app.relaunch()+app.exit(1) or app.exit(1)), dev=log+rethrow, E2E=force log+rethrow (no dialog Playwright can't dismiss); (7) killAllSessions(timeoutMs?: number): Promise<void> V1 API SIGNATURE LOCK вЂ” timeout parameter day-one (NOT retrofit); default = no timeout (user-initiated); mainErrorHandler passes 3000; on timeout MUST RESOLVE (not reject) so app.exit(1) proceeds regardless; implementer must NOT design as fire-and-forget void вЂ” promise resolution is the handshake gating next shutdown step; (8) three-layer React error boundaries day-one: (О±) app-root full-screen Reload, (ОІ) per-pane inline placeholder + Restart/Remove actions, (Оі) per-modal inline close-and-retry вЂ” broken pane does not affect siblings; (9) logRendererError IPC command with separate shape { message, stack?, source: 'react-boundary'|'unhandled-rejection'|'window-error', timestamp } вЂ” NOT IpcError envelope (different direction: renderer в†’ main error reporting vs main в†’ renderer error response). DELIBERATELY already-covered: Zod startup validation handled in-process by persistence-layer before whenReady (no IPC involved); STORAGE_CORRUPTED is for mid-run detection path only. DELIBERATE NO-NEW-DEPS: all error infrastructure is pure app code вЂ” mainErrorHandler uses process.on/app.exit/dialog.showMessageBox (already in use); React boundaries hand-rolled ~20 LoC each; logRendererError reuses multiplexed IPC; shared/ipc-errors.ts = pure TS types in already-locked shared/ folder. Strong signal: architectural patterns compose cleanly with cross-cutting additions, zero npm impact. Cross-node propagation mirror-noted in 8 targets: pty-session-manager (killAllSessions timeout contract + PTY_SPAWN_FAILED code), persistence-layer (STORAGE_CORRUPTED + STORAGE_WRITE_FAILED carve-out origins + cause field for OS error detail), new-session-dialog (field-error discipline canonical + folder-picker cancellation clarification + shell-operator rejection as dialog-internal not IPC), electron-shell-packaging (mainErrorHandler registration before whenReady + prod orderly-shutdown 5-step sequence + startup modal for STORAGE_CORRUPTED + tray cleanup formalised for both user-quit and crash-shutdown paths), input-focus-management (Ctrl+W toast cited as FIRST emergence of warn-don't-block; ownership transferred to ipc-architecture; no behaviour change), build-toolchain (NO NEW DEPS confirmation; react-error-boundary named as upgrade path if reset-keys/hook-API needed), e2e-testing (isE2E gate-point extended by one: mainErrorHandler force-crash branch; killAllSessions afterEach teardown unchanged), session-history-sidebar (Remove-undo toast cited as canonical warn-don't-block instance; no IPC codes originate here; upgraded existing non-contribution edge to shared-concern). New connection edges (all shared-concern, 8 total, all pointing TO ipc-architecture): pty-session-manager, electron-shell-packaging, persistence-layer, input-focus-management, e2e-testing, new-session-dialog, build-toolchain, session-history-sidebar в†” ipc-architecture. Maturity STAYS EXPLORED (focused extension, not re-exploration вЂ” this is the audit-recommended ownership consolidation). Node summary substantially extended to cover error-handling scope. Awaits formal /architector:decide to lock the full ipc-architecture strategy (now includes error-handling) alongside the rest of the node's original leans."
+        },
+        {
+            "date":  "2026-04-27",
+            "skill":  "triage",
+            "summary":  "Triaged shell-integration (single-node deep triage). Replaced existing ## Triage section with expert-depth content: 9 discussion points (added: OSC 133 vs 633 vs 1337 protocol fork, OSC 7 CWD orthogonal signal, xterm.js OSC consumption boundary contract, tmux 3.3+ passthrough requirement, cold-start gap default state, snippet lifecycle/versioning as arg for env-injection, marker latency contract deterministic-not-zero-latency); 4 hidden concerns (added: nested shells sudo/container/ssh, alternate-buffer mechanism behind TUI-is-active, bounded scope of OSC state-spoof); 5 gotchas (added: BEL vs ST terminator, snippet-fails-silently). Folded standalone ## Notes for /architector:explore into canonical ### Suggested Reading subsection with 5 decide-blocking questions: injection strategy, protocol scope, cold-start default, enabled-default, stage placement vs priority re-examination. Also: added node entry to index.json (file existed but was previously unindexed — would have been invisible to /architector:status and /architector:map until now). Cross-cutting flag: this node touches three already-decided/ready nodes (status-detection, pty-session-manager, persistence-layer) — each delta is additive surface but /decide must confirm none reopen locked decisions."
+        },
+        {
+            "date":  "2026-04-27",
+            "skill":  "map",
+            "summary":  "Full-graph map after shell-integration triage. Board state: 14 nodes (13 decided/ready, 1 raw-idea). Added 10 missing edges around shell-integration: 4 dependencies (shell-integration -> status-detection / pty-session-manager / persistence-layer; status-detection -> shell-integration as mutual back-edge), 3 shared-concerns (electron-shell-packaging / new-session-dialog / terminal-rendering), 3 coupled-decision legs (shell-integration-injection-strategy 4-way bundle). Index was missing all 10 because shell-integration was created post-2026-04-19 (last full map). Three already-decided/ready node files (status-detection, terminal-rendering, persistence-layer) had been textually updated 2026-04-27 to cross-reference shell-integration but those edges were never propagated to index.json - now reconciled. New coupled-decision shell-integration-injection-strategy is the first since 2026-04-19; previous five (thumbnail-model, backpressure-strategy, security-posture, toolchain-meta-framework, rolling-window-retention) all remain effectively resolved. Zero conflicts identified. Two near-miss observations (logged but not acted on): (i) settings-field discipline - shell-integration's two pending fields aren't speculative but /decide should justify each against the no-speculative-settings rule; (ii) detector versioning - shell-integration's detection.shellIntegrationActive ephemeral field follows status-detection's log-only-at-MVP posture, just confirm during /decide that IPC envelope isn't widened. No merges/splits - shell-integration is a clean separation from status-detection (parser vs protocol); merging would re-introduce the CLI-specific entanglement the 2026-04-27 re-scope just cleaned up. Recommended next: /architector:explore shell-integration to work the 5 decide-blocking questions; the back-edge re-scope to status-detection should remain a textual update (don't re-open decided status)."
+        },
+        {
+            "date":  "2026-04-27",
+            "skill":  "explore",
+            "summary":  "Explored shell-integration — resolved all 5 decide-blocking questions into decide-ready leans. (1) Stage placement = core, own stage post-Status Detection (Stage 05/04.5), no Stage 04 re-litigation since rungs 2+3 are correctness floor; Terminus is a generic PTY orchestrator and shell-integration benefits any OSC 133-emitting shell, belongs in MVP as additive stage. (2) Injection strategy = (c) per-spawn env-injection primary + (a) opt-in instructions in New Session Dialog as fallback; (b) consent-driven rc modification deferred as named upgrade path on concrete user-friction reports; (d) shell startup args sub-option not adopted. Rationale: rc files are versioned source for dotfile managers (chezmoi, GNU stow), silent modification breaks state; (c) sidesteps snippet-version-mismatch entirely. (3) Protocol scope at MVP = OSC 133 + OSC 7 — 133 carries command boundaries and exit-codes (rung-1 core), OSC 7 carries CWD per command and is already emitted by default in modern bash/zsh/fish on most distros (near-zero snippet cost), gives session-history-sidebar a 'recent dirs per session' surface essentially free; OSC 633 deferred (named upgrade path on concrete cmdline-capture demand from session-history-sidebar — VS Code contract coupling adds snippet maintenance cost without justification at MVP); OSC 1337 not adopted (iTerm2-flavoured, no MVP consumer); single OSC parser handles 133+7+future-633. (4) Settings-field discipline = ZERO new settings.json fields at MVP — both proposed fields dropped under no-speculative-settings rule. shellIntegration.enabled dropped because rung-1 is strict additive (silence triggers fallback automatically; no legitimate user-disable reason; debug-only need = --debug-no-osc133 CLI flag, not persistent preference). shellIntegration.autoInjectMode dropped because at MVP only 'env' exists ((b) rcfile deferred), and 'off' = user pastes manually which they can do regardless of flag. settings.json v1 stays at 13 fields. (5) Cold-start default state = active — DELIBERATE product decision (must be preserved, not 'fixed' later). Rationale on record: waiting indicator (pulsing border + Tier-1/2/3 escalation locked in session-overview-bar) is highest-signal UI affordance in Terminus; flickering waiting on every spawn for the 50–500ms cold-start window would teach users to ignore the indicator, worst possible outcome for monitoring tool. active reflects reality (shell IS sourcing rc during cold-start). OSC 133;A or idle-timeout produces clean transition to waiting once prompt prints. idle rejected (collides with 'session has been quiet a long time' semantic). Cross-node: cold-start applies to ALL sessions regardless of OSC 133 emission, so it is a status-detection initialisation rule not shell-integration-only — mirror-noted to status-detection.md immediately per back-edge convention (text update, NOT re-decide; status-detection maturity stays decided). Cross-node propagation: status-detection (mirror-note written immediately; cold-start = active rule under Cold-start initial state subsection in Notes), pty-session-manager (env-passthrough re-affirmed as injection surface, no contract change), persistence-layer (zero settings.json v1 deltas re-confirmed), new-session-dialog (future light additive UI surface for opt-in instructions), electron-shell-packaging (future resources/shell-integration/ bundling, asar-unpacked acceptable), terminal-rendering (no OSC strip re-affirmed), session-history-sidebar (recent-dirs surface from OSC 7 capture at MVP, per-command cmdline via OSC 633 is named upgrade path). No new edges (map of 2026-04-27 already captured them all). Coupled-decision shell-integration-injection-strategy effectively resolved (c)+(a) but still awaits formal /architector:decide to lock. Maturity raw-idea → explored."
+        }
+    ]
+}

@@ -1,0 +1,21 @@
+body {
+  margin: 0;
+  background: #0d0d0f;
+  color: #f0f0f2;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.titlebar-drag {
+  height: 38px;
+  -webkit-app-region: drag;
+}
+
+.titlebar-drag * {
+  -webkit-app-region: no-drag;
+}
+
+.boot-screen {
+  display: grid;
+  place-items: center;
+  height: calc(100vh - 38px);
+}
